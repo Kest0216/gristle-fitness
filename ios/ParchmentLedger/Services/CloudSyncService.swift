@@ -1,7 +1,7 @@
 // MARK: - Private Apple iCloud Backup & Sync
 //
-// Optional zero-developer-server sync to the user's own CloudKit private zone (`VeldaPrivateZone`)
-// and local/iCloud Drive JSON snapshots. Live CloudKit calls are gated behind `VeldaCloudKitEnabled`
+// Optional zero-developer-server sync to the user's own CloudKit private zone (`GristlePrivateZone`)
+// and local/iCloud Drive JSON snapshots. Live CloudKit calls are gated behind `GristleCloudKitEnabled`
 // in `Info.plist` so builds without an active iCloud container fall back gracefully to Drive export.
 
 import CloudKit
@@ -12,22 +12,26 @@ import UIKit
 final class CloudSyncService: ObservableObject {
     static let shared = CloudSyncService()
 
-    static let containerIdentifier = "iCloud.com.veldaapp.veldafitness"
-    private let zoneID = CKRecordZone.ID(zoneName: "VeldaPrivateZone", ownerName: CKCurrentUserDefaultName)
+    static let containerIdentifier = "iCloud.com.veldallc.gristle"
+    private let zoneID = CKRecordZone.ID(zoneName: "GristlePrivateZone", ownerName: CKCurrentUserDefaultName)
     private let recordID = CKRecord.ID(
         recordName: "primary_snapshot",
-        zoneID: CKRecordZone.ID(zoneName: "VeldaPrivateZone", ownerName: CKCurrentUserDefaultName)
+        zoneID: CKRecordZone.ID(zoneName: "GristlePrivateZone", ownerName: CKCurrentUserDefaultName)
     )
 
     @Published var isSyncing: Bool = false
     @Published var statusLabel: String = "Checking iCloud…"
-    @Published var lastSyncAt: String? = UserDefaults.standard.string(forKey: "velda.icloud.last_sync_at")
-    @Published var lastBackupAt: String? = UserDefaults.standard.string(forKey: "velda.icloud.last_backup_at")
+    @Published var lastSyncAt: String? = UserDefaults.standard.string(forKey: "gristle.icloud.last_sync_at")
+        ?? UserDefaults.standard.string(forKey: "velda.icloud.last_sync_at")
+    @Published var lastBackupAt: String? = UserDefaults.standard.string(forKey: "gristle.icloud.last_backup_at")
+        ?? UserDefaults.standard.string(forKey: "velda.icloud.last_backup_at")
     @Published var lastError: String? = nil
     @Published var driveBackups: [URL] = []
 
     var isCloudKitConfiguredInBuild: Bool {
-        (Bundle.main.object(forInfoDictionaryKey: "VeldaCloudKitEnabled") as? Bool) ?? false
+        (Bundle.main.object(forInfoDictionaryKey: "GristleCloudKitEnabled") as? Bool)
+            ?? (Bundle.main.object(forInfoDictionaryKey: "VeldaCloudKitEnabled") as? Bool)
+            ?? false
     }
 
     var isAppleIDSignedInOnDevice: Bool {
@@ -58,7 +62,7 @@ final class CloudSyncService: ObservableObject {
                 }
                 switch status {
                 case .available:
-                    self.statusLabel = "Connected to your private Apple iCloud (uses your personal iCloud quota, zero Velda servers)."
+                    self.statusLabel = "Connected to your private Apple iCloud (uses your personal iCloud quota, zero Velda LLC servers)."
                     self.refreshDriveBackupList()
                 case .noAccount:
                     self.statusLabel = "No iCloud account signed in on this device."
@@ -78,7 +82,7 @@ final class CloudSyncService: ObservableObject {
     func pushSnapshotToCloudKit(_ snapshot: VeldaFullSnapshot) async -> Bool {
         lastError = nil
         guard isCloudKitConfiguredInBuild else {
-            lastError = "Enable iCloud capability & set VeldaCloudKitEnabled = YES in Info.plist once your Apple Developer Team is configured."
+            lastError = "Enable iCloud capability & set GristleCloudKitEnabled = YES in Info.plist once your Apple Developer Team is configured."
             return false
         }
         guard isAppleIDSignedInOnDevice else {
@@ -99,7 +103,7 @@ final class CloudSyncService: ObservableObject {
             let data = try encoder.encode(snapshot)
 
             let tmpURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("velda-cloudkit-\(UUID().uuidString.prefix(8)).json")
+                .appendingPathComponent("gristle-cloudkit-\(UUID().uuidString.prefix(8)).json")
             try data.write(to: tmpURL, options: .atomic)
             defer { try? FileManager.default.removeItem(at: tmpURL) }
 
@@ -107,7 +111,7 @@ final class CloudSyncService: ObservableObject {
             do {
                 record = try await db.record(for: recordID)
             } catch let ckErr as CKError where ckErr.code == .unknownItem {
-                record = CKRecord(recordType: "VeldaLedgerSnapshot", recordID: recordID)
+                record = CKRecord(recordType: "GristleLedgerSnapshot", recordID: recordID)
             }
 
             record["schemaVersion"] = snapshot.schemaVersion as CKRecordValue
@@ -118,7 +122,7 @@ final class CloudSyncService: ObservableObject {
             _ = try await db.save(record)
             let stamp = DatabaseManager.nowISO()
             lastSyncAt = stamp
-            UserDefaults.standard.set(stamp, forKey: "velda.icloud.last_sync_at")
+            UserDefaults.standard.set(stamp, forKey: "gristle.icloud.last_sync_at")
             statusLabel = "Synced to your private iCloud Database."
             return true
         } catch let ckErr as CKError {
@@ -133,7 +137,7 @@ final class CloudSyncService: ObservableObject {
     func pullSnapshotFromCloudKit() async -> VeldaFullSnapshot? {
         lastError = nil
         guard isCloudKitConfiguredInBuild else {
-            lastError = "Enable iCloud capability & set VeldaCloudKitEnabled = YES in Info.plist once your Apple Developer Team is configured."
+            lastError = "Enable iCloud capability & set GristleCloudKitEnabled = YES in Info.plist once your Apple Developer Team is configured."
             return nil
         }
         guard isAppleIDSignedInOnDevice else {
@@ -157,7 +161,7 @@ final class CloudSyncService: ObservableObject {
             let snapshot = try JSONDecoder().decode(VeldaFullSnapshot.self, from: data)
             let stamp = DatabaseManager.nowISO()
             lastSyncAt = stamp
-            UserDefaults.standard.set(stamp, forKey: "velda.icloud.last_sync_at")
+            UserDefaults.standard.set(stamp, forKey: "gristle.icloud.last_sync_at")
             statusLabel = "Restored from your private iCloud Database."
             return snapshot
         } catch let ckErr as CKError {
@@ -176,7 +180,7 @@ final class CloudSyncService: ObservableObject {
               let root = FileManager.default.url(forUbiquityContainerIdentifier: Self.containerIdentifier) else {
             return nil
         }
-        let dir = root.appendingPathComponent("Documents/VeldaBackups", isDirectory: true)
+        let dir = root.appendingPathComponent("Documents/GristleBackups", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -207,11 +211,11 @@ final class CloudSyncService: ObservableObject {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(snapshot)
             let day = DatabaseManager.isoDate()
-            let dest = dir.appendingPathComponent("velda-backup-\(day).json")
+            let dest = dir.appendingPathComponent("gristle-backup-\(day).json")
             try data.write(to: dest, options: .atomic)
             let stamp = DatabaseManager.nowISO()
             lastBackupAt = stamp
-            UserDefaults.standard.set(stamp, forKey: "velda.icloud.last_backup_at")
+            UserDefaults.standard.set(stamp, forKey: "gristle.icloud.last_backup_at")
             refreshDriveBackupList()
             return dest
         } catch {

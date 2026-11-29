@@ -268,7 +268,7 @@ final class AIProviderService: @unchecked Sendable {
             token: token,
             systemInstruction: "You are a culinary researcher returning verified live web recipes with accurate macro estimates.",
             prompt: prompt,
-            schemaName: "velda_recipes",
+            schemaName: "gristle_recipes",
             schema: schema,
             enableWebSearch: true
         )
@@ -406,7 +406,7 @@ final class AIProviderService: @unchecked Sendable {
             token: token,
             systemInstruction: systemInstruction,
             prompt: prompt,
-            schemaName: "velda_routine",
+            schemaName: "gristle_routine",
             schema: schema,
             enableWebSearch: false
         )
@@ -427,7 +427,7 @@ final class AIProviderService: @unchecked Sendable {
 
         let finalTitle = parsed.title.trimmingCharacters(in: .whitespacesAndNewlines)
         return GeneratedRoutinePlan(
-            title: finalTitle.isEmpty ? "Velda Routine" : finalTitle,
+            title: finalTitle.isEmpty ? "Gristle Routine" : finalTitle,
             summary: (parsed.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
             exercises: verifiedExercises
         )
@@ -435,12 +435,13 @@ final class AIProviderService: @unchecked Sendable {
 
     // MARK: - Diet & Macro Estimator
 
-    func estimateMealMacros(description: String) async throws -> EstimatedMealMacros {
+    func estimateMealMacros(description: String, imageData: Data? = nil) async throws -> EstimatedMealMacros {
         let provider = activeProvider()
         let (_, token) = try await resolveToken(for: provider)
 
         let clean = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else {
+        let compressedJPEG = imageData.flatMap { DatabaseManager.compressAIVisionJPEG($0) }
+        guard !clean.isEmpty || compressedJPEG != nil else {
             throw AIProviderError.emptyPrompt
         }
 
@@ -462,20 +463,36 @@ final class AIProviderService: @unchecked Sendable {
             "additionalProperties": false,
         ]
 
-        let prompt = """
-        Estimate realistic nutrition macros for this meal or food log entry:
-        "\(clean)"
-        Return a clean concise meal name, best meal_slot (Breakfast, Lunch, Dinner, or Snacks), integer kcal, protein_g, carbs_g, fat_g, sodium_mg, sugar_g, cholesterol_mg, and brief portion assumptions in notes.
-        """
+        let prompt: String
+        if compressedJPEG != nil {
+            let userNoteBlock = clean.isEmpty
+                ? "No extra text description provided — identify the food items directly from the photo."
+                : "User text specification: \"\(clean)\""
+            prompt = """
+            Estimate realistic nutrition macros for the full plated meal shown in the attached photo.
+            \(userNoteBlock)
+            Use the photo for volumetric context (plate/bowl scale, depth, portion volume, visible sauces/oils, and sides) combined with any user text specification.
+            Return nutrition for the FULL plated portion shown (the user will separately choose 1/4, 1/2, 3/4, or Full eaten).
+            Return a clean concise meal name, best meal_slot (Breakfast, Lunch, Dinner, or Snacks), integer kcal, protein_g, carbs_g, fat_g, sodium_mg, sugar_g, cholesterol_mg, and brief volumetric portion assumptions in notes.
+            """
+        } else {
+            prompt = """
+            Estimate realistic nutrition macros for this meal or food log entry:
+            "\(clean)"
+            Return nutrition for the full described portion (the user will separately choose 1/4, 1/2, 3/4, or Full eaten).
+            Return a clean concise meal name, best meal_slot (Breakfast, Lunch, Dinner, or Snacks), integer kcal, protein_g, carbs_g, fat_g, sodium_mg, sugar_g, cholesterol_mg, and brief portion assumptions in notes.
+            """
+        }
 
         let rawText = try await executeStructuredJSON(
             provider: provider,
             token: token,
-            systemInstruction: "You are a precise nutrition logger estimating realistic kcal and macronutrients.",
+            systemInstruction: "You are a precise nutrition logger estimating realistic kcal, macronutrients, and micronutrients from text and visual volumetric plate context.",
             prompt: prompt,
-            schemaName: "velda_meal_macros",
+            schemaName: "gristle_meal_macros",
             schema: schema,
-            enableWebSearch: false
+            enableWebSearch: false,
+            imageJPEGData: compressedJPEG
         )
 
         let cleaned = stripMarkdownJSONFence(rawText)
@@ -487,8 +504,10 @@ final class AIProviderService: @unchecked Sendable {
         let validSlots = Set(["Breakfast", "Lunch", "Dinner", "Snacks"])
         let rawSlot = (parsed.meal_slot ?? "Lunch").capitalized
         let notesText = (parsed.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackName = clean.isEmpty ? "Plated Meal" : clean
+        let parsedName = parsed.name.trimmingCharacters(in: .whitespacesAndNewlines)
         return EstimatedMealMacros(
-            name: parsed.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? clean : parsed.name.trimmingCharacters(in: .whitespacesAndNewlines),
+            name: parsedName.isEmpty ? fallbackName : parsedName,
             mealSlot: validSlots.contains(rawSlot) ? rawSlot : "Lunch",
             kcal: max(0, parsed.kcal ?? 0),
             proteinG: max(0, parsed.protein_g ?? 0),
@@ -554,7 +573,7 @@ final class AIProviderService: @unchecked Sendable {
             token: token,
             systemInstruction: "You are a culinary assistant parsing arbitrary recipe text, markdown, JSON, or web pages into a structured recipe with accurate per-serving macro and micronutrient estimates.",
             prompt: prompt,
-            schemaName: "velda_imported_recipe",
+            schemaName: "gristle_imported_recipe",
             schema: schema,
             enableWebSearch: isURL
         )
@@ -683,14 +702,22 @@ final class AIProviderService: @unchecked Sendable {
         prompt: String,
         schemaName: String,
         schema: [String: Any],
-        enableWebSearch: Bool
+        enableWebSearch: Bool,
+        imageJPEGData: Data? = nil
     ) async throws -> String {
         switch provider {
         case .gemini:
+            let geminiInput: Any = {
+                guard let img = imageJPEGData else { return prompt }
+                return [
+                    ["type": "text", "text": prompt],
+                    ["type": "image", "mime_type": "image/jpeg", "data": img.base64EncodedString()],
+                ]
+            }()
             var payload: [String: Any] = [
                 "model": "gemini-4-hydrogen",
                 "system_instruction": systemInstruction,
-                "input": prompt,
+                "input": geminiInput,
                 "generation_config": ["thinking_level": "low"],
                 "response_format": [
                     "type": "text",
@@ -709,10 +736,20 @@ final class AIProviderService: @unchecked Sendable {
             return txt
 
         case .openai:
+            let openAIInput: Any = {
+                guard let img = imageJPEGData else { return prompt }
+                return [[
+                    "role": "user",
+                    "content": [
+                        ["type": "input_text", "text": prompt],
+                        ["type": "input_image", "image_url": "data:image/jpeg;base64,\(img.base64EncodedString())", "detail": "auto"],
+                    ],
+                ]]
+            }()
             var payload: [String: Any] = [
                 "model": "gpt-6.2-sol",
                 "instructions": systemInstruction,
-                "input": prompt,
+                "input": openAIInput,
                 "text": [
                     "format": [
                         "type": "json_schema",
@@ -733,12 +770,26 @@ final class AIProviderService: @unchecked Sendable {
             return txt
 
         case .anthropic:
+            let anthropicContent: Any = {
+                guard let img = imageJPEGData else { return prompt }
+                return [
+                    [
+                        "type": "image",
+                        "source": [
+                            "type": "base64",
+                            "media_type": "image/jpeg",
+                            "data": img.base64EncodedString(),
+                        ],
+                    ],
+                    ["type": "text", "text": prompt],
+                ]
+            }()
             var payload: [String: Any] = [
                 "model": "claude-sonnet-5-5",
                 "max_tokens": 4096,
                 "system": systemInstruction,
                 "messages": [
-                    ["role": "user", "content": prompt],
+                    ["role": "user", "content": anthropicContent],
                 ],
                 "output_config": [
                     "format": [

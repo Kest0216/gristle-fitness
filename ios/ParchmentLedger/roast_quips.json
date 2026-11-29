@@ -1,0 +1,746 @@
+{
+  "version": 1,
+  "quips": [
+    {
+      "id": "mfo_u01",
+      "domain": "macros",
+      "trigger": "meal_full_overshoot",
+      "audience": "unisex",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Goddamn, you ate that whole fucking thing? Jeeesuuus..."
+    },
+    {
+      "id": "mfo_u02",
+      "domain": "macros",
+      "trigger": "meal_full_overshoot",
+      "audience": "unisex",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "You do realize the 1/2 and 3/4 buttons are clickable, right? You didn't have to clear the entire trough."
+    },
+    {
+      "id": "mfo_u03",
+      "domain": "macros",
+      "trigger": "meal_full_overshoot",
+      "audience": "unisex",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Daily calorie goal officially kicked in the teeth. Hope {meal} tasted like zero regrets."
+    },
+    {
+      "id": "mfo_m01",
+      "domain": "macros",
+      "trigger": "meal_full_overshoot",
+      "audience": "male",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Bold strategy, bro: blowing past your calorie cap and calling it a 'clean bulk' in your head."
+    },
+    {
+      "id": "mfo_m02",
+      "domain": "macros",
+      "trigger": "meal_full_overshoot",
+      "audience": "male",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "You polished off the full {meal} like a guy who swears he's starting his cut on Monday."
+    },
+    {
+      "id": "mfo_f01",
+      "domain": "macros",
+      "trigger": "meal_full_overshoot",
+      "audience": "female",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Girl, you ate the entire plate and wrecked the calorie bar. Iconic behavior, terrible math."
+    },
+    {
+      "id": "mfo_f02",
+      "domain": "macros",
+      "trigger": "meal_full_overshoot",
+      "audience": "female",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Full plate of {meal} demolished. 'Just a little bite' clearly lost the war today."
+    },
+
+    {
+      "id": "mms_u01",
+      "domain": "macros",
+      "trigger": "meal_massive_single",
+      "audience": "unisex",
+      "channels": ["banner", "verify", "notification"],
+      "severity": "high",
+      "text": "{kcal} kcal in one sitting? That wasn't a meal, that was a hostage negotiation with your waistband."
+    },
+    {
+      "id": "mms_u02",
+      "domain": "macros",
+      "trigger": "meal_massive_single",
+      "audience": "unisex",
+      "channels": ["banner", "verify", "notification"],
+      "severity": "high",
+      "text": "Logging a full {kcal} kcal bomb like it's normal. Your digestive tract just filed a formal grievance."
+    },
+    {
+      "id": "mms_u03",
+      "domain": "macros",
+      "trigger": "meal_massive_single",
+      "audience": "unisex",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "That single plate of {meal} could power a midsize sedan from Tulsa to Dallas."
+    },
+    {
+      "id": "mms_f01",
+      "domain": "macros",
+      "trigger": "meal_massive_single",
+      "audience": "female",
+      "channels": ["banner", "verify", "notification"],
+      "severity": "high",
+      "text": "Based on the sheer volume you just inhaled, Gristle thinks you might be pregnant and recommends a medical consultation."
+    },
+    {
+      "id": "mms_f02",
+      "domain": "macros",
+      "trigger": "meal_massive_single",
+      "audience": "female",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "Eating for two? Because {kcal} kcal in one sitting is either a baby announcement or a wild personal crisis."
+    },
+    {
+      "id": "mms_m01",
+      "domain": "macros",
+      "trigger": "meal_massive_single",
+      "audience": "male",
+      "channels": ["banner", "verify", "notification"],
+      "severity": "high",
+      "text": "{kcal} kcal in one meal? Relax, king, winter hibernation isn't mandatory anymore."
+    },
+    {
+      "id": "mms_m02",
+      "domain": "macros",
+      "trigger": "meal_massive_single",
+      "audience": "male",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "Unless you just ran a marathon or framed a house, nobody needs {kcal} kcal of {meal} in one go, dude."
+    },
+
+    {
+      "id": "sug_u01",
+      "domain": "macros",
+      "trigger": "sugar_spike",
+      "audience": "unisex",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Sugar limit blown to smithereens. Your pancreas is currently drafting its two-week notice."
+    },
+    {
+      "id": "sug_u02",
+      "domain": "macros",
+      "trigger": "sugar_spike",
+      "audience": "unisex",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Congrats, your bloodstream is officially maple syrup. Enjoy the 2 PM crash."
+    },
+    {
+      "id": "sug_m01",
+      "domain": "macros",
+      "trigger": "sugar_spike",
+      "audience": "male",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "That much sugar and zero shame. You fueling a workout or a middle-school sleepover, bro?"
+    },
+    {
+      "id": "sug_m02",
+      "domain": "macros",
+      "trigger": "sugar_spike",
+      "audience": "male",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "Insulin spike incoming, chief. Better go lift something heavy before that turns into permanent couch padding."
+    },
+    {
+      "id": "sug_f01",
+      "domain": "macros",
+      "trigger": "sugar_spike",
+      "audience": "female",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Sweet tooth won by knockout today. Your dentist just felt a sudden chill down their spine."
+    },
+    {
+      "id": "sug_f02",
+      "domain": "macros",
+      "trigger": "sugar_spike",
+      "audience": "female",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "Sugar cap obliterated. Honestly respect the commitment to chaos."
+    },
+
+    {
+      "id": "sod_u01",
+      "domain": "macros",
+      "trigger": "sodium_spike",
+      "audience": "unisex",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Sodium ceiling shattered. You're going to retain enough water to qualify as a local reservoir."
+    },
+    {
+      "id": "sod_u02",
+      "domain": "macros",
+      "trigger": "sodium_spike",
+      "audience": "unisex",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Easy on the salt lick, champ. Tomorrow morning's weigh-in is going to lie and hurt your feelings."
+    },
+    {
+      "id": "sod_m01",
+      "domain": "macros",
+      "trigger": "sodium_spike",
+      "audience": "male",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Blood pressure looking like a crypto chart right now, man. Drink some actual water."
+    },
+    {
+      "id": "sod_m02",
+      "domain": "macros",
+      "trigger": "sodium_spike",
+      "audience": "male",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "That much sodium? Your ankles are about to look like two overstuffed burritos."
+    },
+    {
+      "id": "sod_f01",
+      "domain": "macros",
+      "trigger": "sodium_spike",
+      "audience": "female",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Blew right past the sodium cap. Good luck getting your rings off tonight, bestie."
+    },
+    {
+      "id": "sod_f02",
+      "domain": "macros",
+      "trigger": "sodium_spike",
+      "audience": "female",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "So much salt today you're basically cured like prosciutto. Hydrate immediately."
+    },
+
+    {
+      "id": "cho_u01",
+      "domain": "macros",
+      "trigger": "cholesterol_spike",
+      "audience": "unisex",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Cholesterol limit smoked. Your arteries just asked if they can work from home."
+    },
+    {
+      "id": "cho_u02",
+      "domain": "macros",
+      "trigger": "cholesterol_spike",
+      "audience": "unisex",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Speedrunning the cardiologist's waiting room with that cholesterol count."
+    },
+    {
+      "id": "cho_m01",
+      "domain": "macros",
+      "trigger": "cholesterol_spike",
+      "audience": "male",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Was that whole meal butter and regret, bro? Your left ventricle is sweating."
+    },
+    {
+      "id": "cho_m02",
+      "domain": "macros",
+      "trigger": "cholesterol_spike",
+      "audience": "male",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "Cholesterol bar maxed out. Go do some cardio before your blood turns to gravy."
+    },
+    {
+      "id": "cho_f01",
+      "domain": "macros",
+      "trigger": "cholesterol_spike",
+      "audience": "female",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Cholesterol limit obliterated. Bold choice turning your veins into a fondue pot."
+    },
+    {
+      "id": "cho_f02",
+      "domain": "macros",
+      "trigger": "cholesterol_spike",
+      "audience": "female",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "That cholesterol number is unhinged. Even French pastry chefs are telling you to chill."
+    },
+
+    {
+      "id": "nst_u01",
+      "domain": "macros",
+      "trigger": "nutrient_streak",
+      "audience": "unisex",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "It's totally fine to consume that much {nutrient} — universities are always looking for cadavers."
+    },
+    {
+      "id": "nst_u02",
+      "domain": "macros",
+      "trigger": "nutrient_streak",
+      "audience": "unisex",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "Multiple days straight blowing past {nutrient}. Consistency is key, even when the key is self-sabotage."
+    },
+    {
+      "id": "nst_u03",
+      "domain": "macros",
+      "trigger": "nutrient_streak",
+      "audience": "unisex",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "Another day nuking your {nutrient} target. At this point the FDA limit is just a polite myth to you."
+    },
+    {
+      "id": "nst_m01",
+      "domain": "macros",
+      "trigger": "nutrient_streak",
+      "audience": "male",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "Day after day hammering {nutrient} like you've got spare organs in the garage, dude."
+    },
+    {
+      "id": "nst_m02",
+      "domain": "macros",
+      "trigger": "nutrient_streak",
+      "audience": "male",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "Your {nutrient} streak is undefeated. Unfortunately your primary care doctor is about to be pissed."
+    },
+    {
+      "id": "nst_f01",
+      "domain": "macros",
+      "trigger": "nutrient_streak",
+      "audience": "female",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "Back-to-back days wrecking {nutrient}. Babe, the daily target isn't a high score to beat."
+    },
+    {
+      "id": "nst_f02",
+      "domain": "macros",
+      "trigger": "nutrient_streak",
+      "audience": "female",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "Still obliterating {nutrient} all week. At least your medical chart will be an exciting read."
+    },
+
+    {
+      "id": "pdc_u01",
+      "domain": "macros",
+      "trigger": "protein_deficit_high_cal",
+      "audience": "unisex",
+      "channels": ["banner"],
+      "severity": "low",
+      "text": "80%+ of your calories gone and barely any protein. What did you eat today, pure beige?"
+    },
+    {
+      "id": "pdc_u02",
+      "domain": "macros",
+      "trigger": "protein_deficit_high_cal",
+      "audience": "unisex",
+      "channels": ["banner"],
+      "severity": "low",
+      "text": "High calories, pathetic protein. Your muscles are literally begging for a single chicken breast."
+    },
+    {
+      "id": "pdc_m01",
+      "domain": "macros",
+      "trigger": "protein_deficit_high_cal",
+      "audience": "male",
+      "channels": ["banner"],
+      "severity": "low",
+      "text": "All those calories and no protein, bro? You're training hard just to stay soft."
+    },
+    {
+      "id": "pdc_m02",
+      "domain": "macros",
+      "trigger": "protein_deficit_high_cal",
+      "audience": "male",
+      "channels": ["banner"],
+      "severity": "low",
+      "text": "Carbs and vibes don't build traps, man. Go find some actual protein before midnight."
+    },
+    {
+      "id": "pdc_f01",
+      "domain": "macros",
+      "trigger": "protein_deficit_high_cal",
+      "audience": "female",
+      "channels": ["banner"],
+      "severity": "low",
+      "text": "Nearly out of calories and protein is starving. Girl, iced coffee and vibes is not a macro split."
+    },
+    {
+      "id": "pdc_f02",
+      "domain": "macros",
+      "trigger": "protein_deficit_high_cal",
+      "audience": "female",
+      "channels": ["banner"],
+      "severity": "low",
+      "text": "Calories almost maxed out while protein took the day off. Time for an emergency protein shake."
+    },
+
+    {
+      "id": "mgd_u01",
+      "domain": "macros",
+      "trigger": "meal_guilt_delete_or_tiny",
+      "audience": "unisex",
+      "channels": ["banner", "verify"],
+      "severity": "low",
+      "text": "Deleting it from the log doesn't delete it from your thighs, chief."
+    },
+    {
+      "id": "mgd_u02",
+      "domain": "macros",
+      "trigger": "meal_guilt_delete_or_tiny",
+      "audience": "unisex",
+      "channels": ["banner", "verify"],
+      "severity": "low",
+      "text": "Sure, you totally only ate '1/4' of that and stopped like a monk. We believe you."
+    },
+    {
+      "id": "mgd_m01",
+      "domain": "macros",
+      "trigger": "meal_guilt_delete_or_tiny",
+      "audience": "male",
+      "channels": ["banner", "verify"],
+      "severity": "low",
+      "text": "Bro really logged 1/4 of a monster meal. Nobody leaves 3/4 of that in the container, stop lying."
+    },
+    {
+      "id": "mgd_m02",
+      "domain": "macros",
+      "trigger": "meal_guilt_delete_or_tiny",
+      "audience": "male",
+      "channels": ["banner", "verify"],
+      "severity": "low",
+      "text": "Deleting a meal like your metabolism forgets if the database doesn't see it."
+    },
+    {
+      "id": "mgd_f01",
+      "domain": "macros",
+      "trigger": "meal_guilt_delete_or_tiny",
+      "audience": "female",
+      "channels": ["banner", "verify"],
+      "severity": "low",
+      "text": "Cute, erasing the evidence. Your body still got the receipt, babe."
+    },
+    {
+      "id": "mgd_f02",
+      "domain": "macros",
+      "trigger": "meal_guilt_delete_or_tiny",
+      "audience": "female",
+      "channels": ["banner", "verify"],
+      "severity": "low",
+      "text": "'Just a quarter' of a giant meal? Okay, tell that to the leftovers you're eyeing in ten minutes."
+    },
+
+    {
+      "id": "wrg_u01",
+      "domain": "workouts",
+      "trigger": "workout_regression",
+      "audience": "unisex",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "Numbers going backward on {exercise}. Are you training or politely visiting the equipment?"
+    },
+    {
+      "id": "wrg_u02",
+      "domain": "workouts",
+      "trigger": "workout_regression",
+      "audience": "unisex",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "Moving LESS weight than last time on {exercise}. Gravity didn't get heavier, you just got soft."
+    },
+    {
+      "id": "wrg_m01",
+      "domain": "workouts",
+      "trigger": "workout_regression",
+      "audience": "male",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "Down in volume on {exercise}? Less scrolling between sets, bro, pick up the damn iron."
+    },
+    {
+      "id": "wrg_m02",
+      "domain": "workouts",
+      "trigger": "workout_regression",
+      "audience": "male",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "Dropping numbers on {exercise} while wearing gym shark? Embarrassing."
+    },
+    {
+      "id": "wrg_f01",
+      "domain": "workouts",
+      "trigger": "workout_regression",
+      "audience": "female",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "Volume dipped on {exercise}. Was that a working set or a cute little warm-up?"
+    },
+    {
+      "id": "wrg_f02",
+      "domain": "workouts",
+      "trigger": "workout_regression",
+      "audience": "female",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "Sliding backwards on {exercise}, queen. Put the light weights back and grab the real ones."
+    },
+
+    {
+      "id": "wsk_u01",
+      "domain": "workouts",
+      "trigger": "workout_skip_or_remove",
+      "audience": "unisex",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Skipping it? That's fine, your muscles were probably tired from carrying your excuses anyway."
+    },
+    {
+      "id": "wsk_u02",
+      "domain": "workouts",
+      "trigger": "workout_skip_or_remove",
+      "audience": "unisex",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Ah yes, an unscheduled 'active recovery day'—also known as sitting on your ass."
+    },
+    {
+      "id": "wsk_m01",
+      "domain": "workouts",
+      "trigger": "workout_skip_or_remove",
+      "audience": "male",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Bailing on the lift, bro? Don't worry, the bench press won't miss you either."
+    },
+    {
+      "id": "wsk_m02",
+      "domain": "workouts",
+      "trigger": "workout_skip_or_remove",
+      "audience": "male",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Deleting work before you even do it. Peak offseason energy, man."
+    },
+    {
+      "id": "wsk_f01",
+      "domain": "workouts",
+      "trigger": "workout_skip_or_remove",
+      "audience": "female",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Canceling today's movement? Totally valid if 'horizontal on the couch' is your new PR."
+    },
+    {
+      "id": "wsk_f02",
+      "domain": "workouts",
+      "trigger": "workout_skip_or_remove",
+      "audience": "female",
+      "channels": ["banner", "verify"],
+      "severity": "medium",
+      "text": "Removing it from today's plan won't magically tone anything, babe."
+    },
+
+    {
+      "id": "whi_u01",
+      "domain": "workouts",
+      "trigger": "workout_hiatus",
+      "audience": "unisex",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "{days} days without a single completed set. Did the gym burn down or did your spine dissolve?"
+    },
+    {
+      "id": "whi_u02",
+      "domain": "workouts",
+      "trigger": "workout_hiatus",
+      "audience": "unisex",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "Oh look who finally opened the workout tab after {days} days. Welcome back from witness protection."
+    },
+    {
+      "id": "whi_m01",
+      "domain": "workouts",
+      "trigger": "workout_hiatus",
+      "audience": "male",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "{days} days off, dude? Your calluses have officially healed back into baby skin."
+    },
+    {
+      "id": "whi_m02",
+      "domain": "workouts",
+      "trigger": "workout_hiatus",
+      "audience": "male",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "Zero sets logged in {days} days. Hope the couch cushion got a good hypertrophy block in."
+    },
+    {
+      "id": "whi_f01",
+      "domain": "workouts",
+      "trigger": "workout_hiatus",
+      "audience": "female",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "{days} days MIA from the gym. Those matching leggings aren't going to squat themselves, sis."
+    },
+    {
+      "id": "whi_f02",
+      "domain": "workouts",
+      "trigger": "workout_hiatus",
+      "audience": "female",
+      "channels": ["banner", "notification"],
+      "severity": "high",
+      "text": "It's been {days} days since a logged set. Blink twice if you lost a fight with your snooze button."
+    },
+
+    {
+      "id": "wes_u01",
+      "domain": "workouts",
+      "trigger": "workout_ego_or_sandbag",
+      "audience": "unisex",
+      "channels": ["banner"],
+      "severity": "low",
+      "text": "Wild weight jump on {exercise}. Either you got bit by a radioactive spider or that form looked like a folding chair."
+    },
+    {
+      "id": "wes_u02",
+      "domain": "workouts",
+      "trigger": "workout_ego_or_sandbag",
+      "audience": "unisex",
+      "channels": ["banner"],
+      "severity": "low",
+      "text": "Huge swing on {exercise}—either ego-lifting into an ER visit or sandbagging for participation trophies."
+    },
+    {
+      "id": "wes_m01",
+      "domain": "workouts",
+      "trigger": "workout_ego_or_sandbag",
+      "audience": "male",
+      "channels": ["banner"],
+      "severity": "low",
+      "text": "Bro either typed a typo on {exercise} or just herniated L4-L5 trying to impress nobody."
+    },
+    {
+      "id": "wes_m02",
+      "domain": "workouts",
+      "trigger": "workout_ego_or_sandbag",
+      "audience": "male",
+      "channels": ["banner"],
+      "severity": "low",
+      "text": "Massive jump on {exercise}. Careful, hero—your lower back isn't covered under warranty."
+    },
+    {
+      "id": "wes_f01",
+      "domain": "workouts",
+      "trigger": "workout_ego_or_sandbag",
+      "audience": "female",
+      "channels": ["banner"],
+      "severity": "low",
+      "text": "Dramatic weight jump on {exercise}. Either pure demon time or a serious fat-finger on the keypad."
+    },
+    {
+      "id": "wes_f02",
+      "domain": "workouts",
+      "trigger": "workout_ego_or_sandbag",
+      "audience": "female",
+      "channels": ["banner"],
+      "severity": "low",
+      "text": "Wild swing on {exercise}. Don't sandbag it when we both know you've got more in the tank."
+    },
+
+    {
+      "id": "wsc_u01",
+      "domain": "workouts",
+      "trigger": "workout_session_crushed",
+      "audience": "unisex",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "Whole fucking routine done. Look at you actually doing the bare minimum you promised yourself."
+    },
+    {
+      "id": "wsc_u02",
+      "domain": "workouts",
+      "trigger": "workout_session_crushed",
+      "audience": "unisex",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "100% finished. Gristle has nothing mean to say for once, which honestly feels weird."
+    },
+    {
+      "id": "wsc_m01",
+      "domain": "workouts",
+      "trigger": "workout_session_crushed",
+      "audience": "male",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "Every movement checked off, big dawg. Now don't ruin it by inhaling half a pizza tonight."
+    },
+    {
+      "id": "wsc_m02",
+      "domain": "workouts",
+      "trigger": "workout_session_crushed",
+      "audience": "male",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "Full session cleared. Somebody finally remembered why they pay for a gym membership."
+    },
+    {
+      "id": "wsc_f01",
+      "domain": "workouts",
+      "trigger": "workout_session_crushed",
+      "audience": "female",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "100% done. Absolute menace in the best way—go drink some water and terrorize your macro targets."
+    },
+    {
+      "id": "wsc_f02",
+      "domain": "workouts",
+      "trigger": "workout_session_crushed",
+      "audience": "female",
+      "channels": ["banner"],
+      "severity": "medium",
+      "text": "Routine wiped out cleanly. Not a single excuse survived today's session."
+    }
+  ]
+}

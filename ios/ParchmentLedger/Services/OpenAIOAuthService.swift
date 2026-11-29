@@ -1,7 +1,7 @@
 // MARK: - ChatGPT OAuth PKCE Sign-In
 //
 // Implements OAuth 2.0 + PKCE against OpenAI's auth endpoints via `ASWebAuthenticationSession`
-// using the `veldafitness://oauth/openai` callback scheme, persisting tokens in `KeychainStore`.
+// using the `gristle://oauth/openai` callback scheme, persisting tokens in `KeychainStore`.
 
 import AuthenticationServices
 import CryptoKit
@@ -37,8 +37,8 @@ final class OpenAIOAuthService: NSObject, ASWebAuthenticationPresentationContext
 
     private let authorizeEndpoint = "https://auth.openai.com/api/accounts/authorize"
     private let tokenEndpoint = URL(string: "https://auth.openai.com/api/accounts/oauth/token")!
-    private let callbackScheme = "veldafitness"
-    private let redirectURI = "veldafitness://oauth/openai"
+    private let callbackScheme = "gristle"
+    private let redirectURI = "gristle://oauth/openai"
     private let scopes = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 
     private let keychain = KeychainStore.shared
@@ -79,7 +79,7 @@ final class OpenAIOAuthService: NSObject, ASWebAuthenticationPresentationContext
             items.append(URLQueryItem(name: "client_id", value: cid))
         } else {
             items.append(URLQueryItem(name: "client_id", value: "dynamic_agent_client"))
-            items.append(URLQueryItem(name: "agent_name_hint", value: "VeldaFitness"))
+            items.append(URLQueryItem(name: "agent_name_hint", value: "Gristle"))
             items.append(URLQueryItem(name: "ext_agent_host_id", value: hostId))
         }
         comps?.queryItems = items
@@ -215,7 +215,7 @@ final class OpenAIOAuthService: NSObject, ASWebAuthenticationPresentationContext
         if let existing = keychain.get(forKey: "ai.openai.oauth.host_id"), !existing.isEmpty {
             return existing
         }
-        let fresh = "velda-\(UUID().uuidString.lowercased())"
+        let fresh = "gristle-\(UUID().uuidString.lowercased())"
         keychain.set(fresh, forKey: "ai.openai.oauth.host_id")
         return fresh
     }

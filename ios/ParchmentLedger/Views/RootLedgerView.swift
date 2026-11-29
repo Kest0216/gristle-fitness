@@ -43,6 +43,15 @@ struct RootLedgerView: View {
                     .padding(.top, 12)
                     .padding(.bottom, 8)
 
+                if let roast = store.activeRoastBanner {
+                    RoastBannerView(banner: roast) {
+                        store.dismissRoastBanner()
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+
                 TabView(selection: $store.activePillar) {
                     WorkoutsView()
                         .padding(.horizontal, 24)
@@ -71,6 +80,7 @@ struct RootLedgerView: View {
 
                 folioStatusFooter
             }
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: store.activeRoastBanner)
         }
         .ledgerToastOverlay(
             (store.showRoutineManager || store.showWeightLog || store.showCustomExerciseStudio) ? nil : store.toastMessage,
@@ -99,7 +109,7 @@ struct RootLedgerView: View {
     private var headerView: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center) {
-                Text("\(greetingText) · VELDA")
+                Text("\(greetingText) · GRISTLE")
                     .font(LedgerFont.sansSm())
                     .tracking(2.2)
                     .foregroundStyle(LedgerColor.inkPrimary)
@@ -127,7 +137,7 @@ struct RootLedgerView: View {
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
-                .accessibilityLabel("Refresh Velda ledger")
+                .accessibilityLabel("Refresh Gristle ledger")
             }
 
             HStack(alignment: .center, spacing: 8) {

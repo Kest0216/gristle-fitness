@@ -10,7 +10,8 @@ import Security
 final class KeychainStore: @unchecked Sendable {
     static let shared = KeychainStore()
 
-    private let service = "com.veldaapp.veldafitness.credentials"
+    private let service = "com.veldallc.gristle.credentials"
+    private let legacyService = "com.veldaapp.veldafitness.credentials"
     private let defaults = UserDefaults.standard
 
     private init() {}
@@ -51,28 +52,39 @@ final class KeychainStore: @unchecked Sendable {
     }
 
     func get(forKey key: String) -> String? {
-        if let synced = readItem(forKey: key, synchronizable: kCFBooleanTrue as Any) {
+        if let synced = readItem(forKey: key, serviceName: service, synchronizable: kCFBooleanTrue as Any) {
             return synced
         }
-        return readItem(forKey: key, synchronizable: kCFBooleanFalse as Any)
+        if let local = readItem(forKey: key, serviceName: service, synchronizable: kCFBooleanFalse as Any) {
+            return local
+        }
+        // Fallback migration from legacy Velda Fitness keychain service
+        if let legacy = readItem(forKey: key, serviceName: legacyService, synchronizable: kCFBooleanTrue as Any)
+            ?? readItem(forKey: key, serviceName: legacyService, synchronizable: kCFBooleanFalse as Any) {
+            set(legacy, forKey: key)
+            return legacy
+        }
+        return nil
     }
 
     func delete(forKey key: String) {
-        for syncFlag in [kCFBooleanTrue as Any, kCFBooleanFalse as Any, kSecAttrSynchronizableAny] {
-            let query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: service,
-                kSecAttrAccount as String: key,
-                kSecAttrSynchronizable as String: syncFlag,
-            ]
-            SecItemDelete(query as CFDictionary)
+        for svc in [service, legacyService] {
+            for syncFlag in [kCFBooleanTrue as Any, kCFBooleanFalse as Any, kSecAttrSynchronizableAny] {
+                let query: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: svc,
+                    kSecAttrAccount as String: key,
+                    kSecAttrSynchronizable as String: syncFlag,
+                ]
+                SecItemDelete(query as CFDictionary)
+            }
         }
     }
 
-    private func readItem(forKey key: String, synchronizable: Any) -> String? {
+    private func readItem(forKey key: String, serviceName: String, synchronizable: Any) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
+            kSecAttrService as String: serviceName,
             kSecAttrAccount as String: key,
             kSecAttrSynchronizable as String: synchronizable,
             kSecReturnData as String: kCFBooleanTrue as Any,
@@ -118,8 +130,9 @@ final class KeychainStore: @unchecked Sendable {
     }
 
     func authMode(for provider: AIProvider) -> AIAuthMode {
-        let key = "velda.ai.\(provider.rawValue).auth_mode"
-        let raw = defaults.string(forKey: key) ?? AIAuthMode.apiKey.rawValue
+        let key = "gristle.ai.\(provider.rawValue).auth_mode"
+        let legacyKey = "velda.ai.\(provider.rawValue).auth_mode"
+        let raw = defaults.string(forKey: key) ?? defaults.string(forKey: legacyKey) ?? AIAuthMode.apiKey.rawValue
         let parsed = AIAuthMode(rawValue: raw) ?? .apiKey
         if !provider.supportsSignInNow && parsed == .signIn {
             return .apiKey
@@ -128,29 +141,36 @@ final class KeychainStore: @unchecked Sendable {
     }
 
     func setAuthMode(_ mode: AIAuthMode, for provider: AIProvider) {
-        defaults.set(mode.rawValue, forKey: "velda.ai.\(provider.rawValue).auth_mode")
+        defaults.set(mode.rawValue, forKey: "gristle.ai.\(provider.rawValue).auth_mode")
     }
 
     func saveVerifiedPing(_ result: AIPingResult) {
-        let prefix = "velda.ai.\(result.provider.rawValue).\(result.authMode.rawValue)"
+        let prefix = "gristle.ai.\(result.provider.rawValue).\(result.authMode.rawValue)"
         defaults.set(result.success, forKey: "\(prefix).verified")
         defaults.set(result.latencyMs, forKey: "\(prefix).latency_ms")
         defaults.set(result.timestampISO, forKey: "\(prefix).verified_at")
     }
 
     func clearVerification(for provider: AIProvider, mode: AIAuthMode) {
-        let prefix = "velda.ai.\(provider.rawValue).\(mode.rawValue)"
-        defaults.removeObject(forKey: "\(prefix).verified")
-        defaults.removeObject(forKey: "\(prefix).latency_ms")
-        defaults.removeObject(forKey: "\(prefix).verified_at")
+        for base in ["gristle.ai", "velda.ai"] {
+            let prefix = "\(base).\(provider.rawValue).\(mode.rawValue)"
+            defaults.removeObject(forKey: "\(prefix).verified")
+            defaults.removeObject(forKey: "\(prefix).latency_ms")
+            defaults.removeObject(forKey: "\(prefix).verified_at")
+        }
     }
 
     func configState(for provider: AIProvider) -> AIProviderConfigState {
         let mode = authMode(for: provider)
-        let prefix = "velda.ai.\(provider.rawValue).\(mode.rawValue)"
-        let verified = defaults.bool(forKey: "\(prefix).verified")
-        let latencyObj = defaults.object(forKey: "\(prefix).latency_ms") as? Int
+        let prefix = "gristle.ai.\(provider.rawValue).\(mode.rawValue)"
+        let legacyPrefix = "velda.ai.\(provider.rawValue).\(mode.rawValue)"
+        let verified = defaults.object(forKey: "\(prefix).verified") != nil
+            ? defaults.bool(forKey: "\(prefix).verified")
+            : defaults.bool(forKey: "\(legacyPrefix).verified")
+        let latencyObj = (defaults.object(forKey: "\(prefix).latency_ms") as? Int)
+            ?? (defaults.object(forKey: "\(legacyPrefix).latency_ms") as? Int)
         let verifiedAt = defaults.string(forKey: "\(prefix).verified_at")
+            ?? defaults.string(forKey: "\(legacyPrefix).verified_at")
 
         if provider == .openai && mode == .signIn {
             let token = get(forKey: "ai.openai.oauth.access_token") ?? ""

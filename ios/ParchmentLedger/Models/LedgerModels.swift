@@ -596,6 +596,41 @@ struct Recipe: Identifiable, Equatable, Codable {
 
 // MARK: - Diet & Macros Models
 
+enum MealPortionEaten: Double, CaseIterable, Identifiable, Codable {
+    case quarter = 0.25
+    case half = 0.50
+    case threeQuarters = 0.75
+    case full = 1.0
+
+    var id: Double { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .quarter: return "1/4"
+        case .half: return "1/2"
+        case .threeQuarters: return "3/4"
+        case .full: return "Full"
+        }
+    }
+
+    var badgeLabel: String {
+        switch self {
+        case .quarter: return "1/4 EATEN"
+        case .half: return "1/2 EATEN"
+        case .threeQuarters: return "3/4 EATEN"
+        case .full: return "FULL"
+        }
+    }
+
+    func scale(_ value: Int) -> Int {
+        max(0, Int((Double(value) * rawValue).rounded()))
+    }
+
+    static func fromServings(_ servings: Double) -> MealPortionEaten? {
+        allCases.first { abs($0.rawValue - servings) < 0.02 }
+    }
+}
+
 enum MacroMetric: String, CaseIterable, Identifiable {
     case kcal
     case protein
@@ -1423,4 +1458,75 @@ enum BundleVideoResolver {
         }
         return (unique.count, total)
     }
+}
+
+// MARK: - Unfiltered Commentary (Roast Engine) Models
+
+enum RoastAudience: String, CaseIterable, Identifiable, Codable {
+    case male
+    case female
+    case unisex
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .male: return "Male"
+        case .female: return "Female"
+        case .unisex: return "Unisex"
+        }
+    }
+}
+
+enum RoastDomain: String, Codable {
+    case workouts
+    case macros
+}
+
+enum RoastChannel: String, Codable {
+    case banner
+    case verify
+    case notification
+}
+
+enum RoastSeverity: String, Codable {
+    case low
+    case medium
+    case high
+}
+
+enum RoastTrigger: String, CaseIterable, Codable {
+    // Macros
+    case mealFullOvershoot = "meal_full_overshoot"
+    case mealMassiveSingle = "meal_massive_single"
+    case sugarSpike = "sugar_spike"
+    case sodiumSpike = "sodium_spike"
+    case cholesterolSpike = "cholesterol_spike"
+    case nutrientStreak = "nutrient_streak"
+    case proteinDeficitHighCal = "protein_deficit_high_cal"
+    case mealGuiltDeleteOrTiny = "meal_guilt_delete_or_tiny"
+
+    // Workouts
+    case workoutRegression = "workout_regression"
+    case workoutSkipOrRemove = "workout_skip_or_remove"
+    case workoutHiatus = "workout_hiatus"
+    case workoutEgoOrSandbag = "workout_ego_or_sandbag"
+    case workoutSessionCrushed = "workout_session_crushed"
+}
+
+struct RoastQuip: Codable, Identifiable, Equatable {
+    let id: String
+    let domain: RoastDomain
+    let trigger: RoastTrigger
+    let audience: RoastAudience
+    let channels: [RoastChannel]
+    let severity: RoastSeverity
+    let text: String
+}
+
+struct ActiveRoastBanner: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+    let domain: RoastDomain
+    let cycles: Int
 }

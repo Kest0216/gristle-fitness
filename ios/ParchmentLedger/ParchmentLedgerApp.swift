@@ -9,6 +9,10 @@ import SwiftUI
 struct ParchmentLedgerApp: App {
     @StateObject private var store = LedgerStore()
 
+    init() {
+        NotificationService.shared.configure()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootLedgerView()
