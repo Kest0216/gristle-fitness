@@ -707,7 +707,7 @@ struct VaultView: View {
                     if let tos = URL(string: "https://gristle.info/terms.html") {
                         Link("Terms ↗", destination: tos)
                     }
-                    if let gh = URL(string: "https://github.com/Kest0216/velda-fitness") {
+                    if let gh = URL(string: "https://github.com/Kest0216/gristle-fitness") {
                         Link("GitHub ↗", destination: gh)
                     }
                     Spacer()
