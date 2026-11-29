@@ -8,10 +8,10 @@
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>CFBundleURLName</key>
-			<string>com.veldaapp.veldafitness</string>
+			<string>com.veldallc.gristle</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>veldafitness</string>
+				<string>gristle</string>
 			</array>
 		</dict>
 	</array>
@@ -19,17 +19,17 @@
 	<false/>
 	<key>NSUbiquitousContainers</key>
 	<dict>
-		<key>iCloud.com.veldaapp.veldafitness</key>
+		<key>iCloud.com.veldallc.gristle</key>
 		<dict>
 			<key>NSUbiquitousContainerIsDocumentScopePublic</key>
 			<true/>
 			<key>NSUbiquitousContainerName</key>
-			<string>Velda Fitness</string>
+			<string>Gristle</string>
 			<key>NSUbiquitousContainerSupportedFolderLevels</key>
 			<string>Any</string>
 		</dict>
 	</dict>
-	<key>VeldaCloudKitEnabled</key>
+	<key>GristleCloudKitEnabled</key>
 	<false/>
 </dict>
 </plist>

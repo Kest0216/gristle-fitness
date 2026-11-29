@@ -1,10 +1,10 @@
-# Velda Fitness
+# Gristle (by Velda LLC)
 
-A pure on-device iOS 17+ fitness, nutrition, recipe, and cycle journal in SwiftUI (`com.veldaapp.veldafitness`), paired with the static [veldaapp.com](https://veldaapp.com) website.
+A pure on-device iOS 17+ fitness, nutrition, recipe, and cycle journal in SwiftUI (`com.veldallc.gristle`), paired with the static [gristle.info](https://gristle.info) website.
 
-- **Website:** [https://veldaapp.com](https://veldaapp.com)
-- **Terms & Public Health Sources:** [https://veldaapp.com/terms.html](https://veldaapp.com/terms.html)
-- **Support:** `support@veldaapp.com`
+- **Website:** [https://gristle.info](https://gristle.info)
+- **Terms & Public Health Sources:** [https://gristle.info/terms.html](https://gristle.info/terms.html)
+- **Support:** `support@gristle.info`
 - **License:** MIT (provided "as is", with zero obligation for perpetual maintenance or updates)
 
 ---
@@ -39,4 +39,4 @@ Because this repository is kept completely credential-free:
 
 ## Health & Medical Disclaimer
 
-Velda Fitness is strictly an informational personal journal and **not medical advice, clinical diagnosis, or contraception**. Default nutrition reference limits and cycle regularity notices cite public U.S. government (`FDA.gov`, `DietaryGuidelines.gov`, `WomensHealth.gov`, `NICHD.NIH.gov`) and peer-reviewed PubMed sources (`PMID: 30198563`, `PMID: 37580861`), listed inside the app and on [veldaapp.com/terms.html#health-sources](https://veldaapp.com/terms.html#health-sources).
+Gristle (Velda LLC) is strictly an informational personal journal and **not medical advice, clinical diagnosis, or contraception**. Default nutrition reference limits and cycle regularity notices cite public U.S. government (`FDA.gov`, `DietaryGuidelines.gov`, `WomensHealth.gov`, `NICHD.NIH.gov`) and peer-reviewed PubMed sources (`PMID: 30198563`, `PMID: 37580861`), listed inside the app and on [gristle.info/terms.html#health-sources](https://gristle.info/terms.html#health-sources).

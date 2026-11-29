@@ -12,6 +12,7 @@ struct WorkoutsView: View {
     @State private var routineTitleDraft: String = ""
     @State private var routineEmblemDraft: String = ""
     @State private var removePromptInfo: RoutineRemovalInfo? = nil
+    @State private var removeRoastNote: String = ""
     @State private var inlineAssignScope: InlineAssignScope = .weeks(.defaultSpan)
     @State private var monthSlideDirection: Int = 1
     @State private var pendingConfirm: PendingActionConfirmation? = nil
@@ -137,9 +138,9 @@ struct WorkoutsView: View {
         } message: {
             if let info = removePromptInfo {
                 if info.hasRemainingBeyondToday {
-                    Text("Remove \"\(info.title)\" from \(info.displayDateShort) only, or from this day and all remaining scheduled entries? Logged workout sets stay saved.")
+                    Text("Remove \"\(info.title)\" from \(info.displayDateShort) only, or from this day and all remaining scheduled entries? Logged workout sets stay saved.\(removeRoastNote)")
                 } else {
-                    Text("Remove \"\(info.title)\" from \(info.displayDateShort)? Logged workout sets stay saved.")
+                    Text("Remove \"\(info.title)\" from \(info.displayDateShort)? Logged workout sets stay saved.\(removeRoastNote)")
                 }
             }
         }
@@ -447,6 +448,9 @@ struct WorkoutsView: View {
                 HStack(spacing: 8) {
                     Button("Remove") {
                         LedgerHaptics.heavy()
+                        removeRoastNote = store.selectedDate == store.todayDate
+                            ? (store.verifyPromptSuffix(for: .removeWorkoutItem(name: section.title)) ?? "")
+                            : ""
                         removePromptInfo = store.removalInfo(forRoutineId: section.id, title: section.title)
                     }
                     .buttonStyle(WarmActionButtonStyle())
@@ -592,9 +596,12 @@ struct WorkoutsView: View {
                 HStack(spacing: 4) {
                     if store.editRoutineMode && store.editingRoutineId == routineId {
                         Button {
+                            let roastNote = store.selectedDate == store.todayDate
+                                ? (store.verifyPromptSuffix(for: .removeWorkoutItem(name: ex.name)) ?? "")
+                                : ""
                             pendingConfirm = PendingActionConfirmation(
                                 title: "Remove Exercise?",
-                                message: "Remove \"\(ex.name)\" from this workout routine? Any past logged sets stay saved.",
+                                message: "Remove \"\(ex.name)\" from this workout routine? Any past logged sets stay saved.\(roastNote)",
                                 confirmLabel: "Remove",
                                 isDestructive: true
                             ) {

@@ -20,7 +20,7 @@ enum ExportImportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unrecognizedFormat:
-            return "File is not a recognized Velda Fitness JSON backup, routine, or recipe."
+            return "File is not a recognized Gristle JSON backup, routine, or recipe."
         }
     }
 }
@@ -36,14 +36,14 @@ final class ExportShareService: @unchecked Sendable {
 
     func createRecipeShareFile(_ recipe: Recipe, format: ExportFormat) throws -> URL {
         let slug = slugify(recipe.title)
-        let filename = "velda-recipe-\(slug).\(format.fileExtension)"
+        let filename = "gristle-recipe-\(slug).\(format.fileExtension)"
         let content: String
 
         switch format {
         case .json:
             let payload = VeldaRecipeSharePayload(
                 schemaVersion: 1,
-                kind: "velda_recipe",
+                kind: "gristle_recipe",
                 exportedAt: DatabaseManager.nowISO(),
                 recipe: recipe
             )
@@ -76,7 +76,7 @@ final class ExportShareService: @unchecked Sendable {
                 lines.append("\(idx + 1). \(st)")
             }
             lines.append("")
-            lines.append("_Exported from Velda Fitness_")
+            lines.append("_Exported from Gristle (Velda LLC)_")
             content = lines.joined(separator: "\n")
 
         case .text:
@@ -110,7 +110,7 @@ final class ExportShareService: @unchecked Sendable {
 
     func createRoutineShareFile(_ routine: RoutineSummary, format: ExportFormat) throws -> URL {
         let slug = slugify(routine.title)
-        let filename = "velda-routine-\(slug).\(format.fileExtension)"
+        let filename = "gristle-routine-\(slug).\(format.fileExtension)"
         let daysLabel = routine.assignedWeekdays
             .sorted()
             .compactMap { (0..<weekdayNames.count).contains($0) ? weekdayNames[$0] : nil }
@@ -122,7 +122,7 @@ final class ExportShareService: @unchecked Sendable {
         case .json:
             let payload = VeldaRoutineSharePayload(
                 schemaVersion: 1,
-                kind: "velda_routine",
+                kind: "gristle_routine",
                 exportedAt: DatabaseManager.nowISO(),
                 routine: routine
             )
@@ -145,7 +145,7 @@ final class ExportShareService: @unchecked Sendable {
                 }
             }
             lines.append("")
-            lines.append("_Exported from Velda Fitness_")
+            lines.append("_Exported from Gristle (Velda LLC)_")
             content = lines.joined(separator: "\n")
 
         case .text:
@@ -172,7 +172,7 @@ final class ExportShareService: @unchecked Sendable {
     func createDomainExportFile(domain: ExportDomain, format: ExportFormat) throws -> URL {
         let snapshot = DatabaseManager.shared.exportAllDomainSnapshot()
         let dateStamp = DatabaseManager.isoDate()
-        let filename = "velda-\(domain.rawValue)-\(dateStamp).\(format.fileExtension)"
+        let filename = "gristle-\(domain.rawValue)-\(dateStamp).\(format.fileExtension)"
         let content: String
 
         switch format {
@@ -231,7 +231,7 @@ final class ExportShareService: @unchecked Sendable {
 
     private func renderDomainMarkdown(domain: ExportDomain, snapshot: VeldaFullSnapshot) -> String {
         var lines: [String] = [
-            "# Velda Fitness — \(domain.label) Export",
+            "# Gristle — \(domain.label) Export",
             "_Exported \(snapshot.exportedAt) · Unit: \(snapshot.weightUnit.uppercased())_",
             "",
         ]
@@ -376,7 +376,7 @@ final class ExportShareService: @unchecked Sendable {
     }
 
     private func writeTempFile(filename: String, content: String) throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("VeldaExports", isDirectory: true)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("GristleExports", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let dest = dir.appendingPathComponent(filename)
         try content.write(to: dest, atomically: true, encoding: .utf8)

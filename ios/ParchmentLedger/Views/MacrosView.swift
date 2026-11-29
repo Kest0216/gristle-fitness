@@ -4,7 +4,9 @@
 // upper limits (Sodium 2,300 mg, Sugar 50 g, Cholesterol 300 mg), customizable targets, saved-recipe
 // quick-logging, optional BYO-AI meal estimation, and multi-day nutrient trend charts.
 
+import PhotosUI
 import SwiftUI
+import UIKit
 
 struct MacrosView: View {
     @EnvironmentObject var store: LedgerStore
@@ -41,7 +43,14 @@ struct MacrosView: View {
     @State private var sugarText: String = ""
     @State private var cholesterolText: String = ""
     @State private var notesText: String = ""
+    @State private var portionEaten: MealPortionEaten = .full
+    @State private var previousPortionEaten: MealPortionEaten = .full
+    @State private var recipePortionEaten: MealPortionEaten = .full
+
     @State private var aiDescription: String = ""
+    @State private var aiMealPhotoData: Data? = nil
+    @State private var aiPhotoPickerItem: PhotosPickerItem? = nil
+    @State private var showAIMealCamera: Bool = false
 
     private let mealSlots = ["Breakfast", "Lunch", "Dinner", "Snacks"]
 
@@ -99,6 +108,28 @@ struct MacrosView: View {
         }
         .sheet(isPresented: $showMedicalSources) {
             MedicalSourcesSheet()
+        }
+        .onChange(of: aiPhotoPickerItem) { _, newItem in
+            guard let newItem else { return }
+            Task {
+                if let raw = try? await newItem.loadTransferable(type: Data.self),
+                   let compressed = DatabaseManager.compressAIVisionJPEG(raw) {
+                    aiMealPhotoData = compressed
+                }
+                aiPhotoPickerItem = nil
+            }
+        }
+        .fullScreenCover(isPresented: $showAIMealCamera) {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                CameraImagePicker { image in
+                    if let raw = image.jpegData(compressionQuality: 0.88),
+                       let compressed = DatabaseManager.compressAIVisionJPEG(raw) {
+                        aiMealPhotoData = compressed
+                    }
+                }
+                .ignoresSafeArea()
+            }
         }
         .actionConfirmationAlert($pendingConfirm)
         .aiCredentialRequiredAlert(featureName: $missingAIFeatureName) {
@@ -368,6 +399,8 @@ struct MacrosView: View {
                         showManualAdd = false
                         showPreviousPicker = false
                         showRecipePicker = false
+                    } else {
+                        aiMealPhotoData = nil
                     }
                 }
             }
@@ -416,6 +449,18 @@ struct MacrosView: View {
                 .foregroundStyle(LedgerColor.inkPrimary)
                 .warmRecessedField()
 
+            MealPortionPickerRow(selection: $portionEaten)
+
+            if portionEaten != .full, let baseKcal = Int(kcalText), baseKcal > 0 {
+                let pVal = Int(proteinText) ?? 0
+                let cVal = Int(carbsText) ?? 0
+                let fVal = Int(fatText) ?? 0
+                Text("LOGGING \(portionEaten.shortLabel): \(portionEaten.scale(baseKcal)) KCAL · \(portionEaten.scale(pVal))G P · \(portionEaten.scale(cVal))G C · \(portionEaten.scale(fVal))G F")
+                    .font(LedgerFont.sansSm(semibold: true))
+                    .monospacedDigit()
+                    .foregroundStyle(LedgerColor.warmTerracotta)
+            }
+
             Button {
                 LedgerHaptics.light()
                 saveAsPreviousMeal.toggle()
@@ -438,22 +483,43 @@ struct MacrosView: View {
                     return
                 }
                 let kcalVal = Int(kcalText) ?? 0
+                let pVal = Int(proteinText) ?? 0
+                let cVal = Int(carbsText) ?? 0
+                let fVal = Int(fatText) ?? 0
+                let naVal = Int(sodiumText) ?? 0
+                let sugVal = Int(sugarText) ?? 0
+                let cholVal = Int(cholesterolText) ?? 0
+                let portion = portionEaten
+                let scaledKcal = portion.scale(kcalVal)
+                let portionDesc = portion == .full ? "" : "\(portion.shortLabel) of "
+                let roastNote = store.verifyPromptSuffix(
+                    for: .logMeal(
+                        name: clean,
+                        portion: portion,
+                        baseKcal: kcalVal,
+                        scaledKcal: scaledKcal,
+                        scaledSugarG: portion.scale(sugVal),
+                        scaledSodiumMg: portion.scale(naVal),
+                        scaledCholesterolMg: portion.scale(cholVal)
+                    )
+                ) ?? ""
                 pendingConfirm = PendingActionConfirmation(
                     title: "Save Meal Entry?",
-                    message: "Log \"\(clean)\" (\(kcalVal) kcal) to \(mealSlot) on \(DatabaseManager.mediumDateLabel(store.macroDate))?",
+                    message: "Log \(portionDesc)\"\(clean)\" (\(scaledKcal) kcal) to \(mealSlot) on \(DatabaseManager.mediumDateLabel(store.macroDate))?\(roastNote)",
                     confirmLabel: "Save Entry",
                     isDestructive: false
                 ) {
                     store.addMacroEntry(
                         mealSlot: mealSlot,
                         name: clean,
+                        portionEaten: portion,
                         kcal: kcalVal,
-                        proteinG: Int(proteinText) ?? 0,
-                        carbsG: Int(carbsText) ?? 0,
-                        fatG: Int(fatText) ?? 0,
-                        sodiumMg: Int(sodiumText) ?? 0,
-                        sugarG: Int(sugarText) ?? 0,
-                        cholesterolMg: Int(cholesterolText) ?? 0,
+                        proteinG: pVal,
+                        carbsG: cVal,
+                        fatG: fVal,
+                        sodiumMg: naVal,
+                        sugarG: sugVal,
+                        cholesterolMg: cholVal,
                         notes: notesText,
                         saveToPrevious: saveAsPreviousMeal
                     )
@@ -476,6 +542,7 @@ struct MacrosView: View {
         sugarText = ""
         cholesterolText = ""
         notesText = ""
+        portionEaten = .full
         saveAsPreviousMeal = true
     }
 
@@ -525,6 +592,8 @@ struct MacrosView: View {
                         .font(LedgerFont.serifMd(italic: true))
                         .foregroundStyle(LedgerColor.inkSecondary)
                 } else {
+                    MealPortionPickerRow(selection: $previousPortionEaten)
+
                     ScrollView(showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 10) {
                             ForEach(filtered.prefix(30)) { meal in
@@ -566,13 +635,27 @@ struct MacrosView: View {
 
                                     HStack(spacing: 5) {
                                         Button("+ Log") {
+                                            let portion = previousPortionEaten
+                                            let scaledKcal = portion.scale(meal.kcal)
+                                            let portionDesc = portion == .full ? "" : "\(portion.shortLabel) of "
+                                            let roastNote = store.verifyPromptSuffix(
+                                                for: .logMeal(
+                                                    name: meal.name,
+                                                    portion: portion,
+                                                    baseKcal: meal.kcal,
+                                                    scaledKcal: scaledKcal,
+                                                    scaledSugarG: portion.scale(meal.sugarG),
+                                                    scaledSodiumMg: portion.scale(meal.sodiumMg),
+                                                    scaledCholesterolMg: portion.scale(meal.cholesterolMg)
+                                                )
+                                            ) ?? ""
                                             pendingConfirm = PendingActionConfirmation(
                                                 title: "Log Previous Meal?",
-                                                message: "Add \"\(meal.name)\" (\(meal.kcal) kcal) to \(meal.defaultMealSlot) on \(DatabaseManager.mediumDateLabel(store.macroDate))?",
+                                                message: "Add \(portionDesc)\"\(meal.name)\" (\(scaledKcal) kcal) to \(meal.defaultMealSlot) on \(DatabaseManager.mediumDateLabel(store.macroDate))?\(roastNote)",
                                                 confirmLabel: "Log Meal",
                                                 isDestructive: false
                                             ) {
-                                                store.logSavedMeal(meal)
+                                                store.logSavedMeal(meal, servings: portion.rawValue)
                                             }
                                         }
                                         .buttonStyle(PrimaryActionButtonStyle())
@@ -622,6 +705,7 @@ struct MacrosView: View {
         sugarText = "\(meal.sugarG)"
         cholesterolText = "\(meal.cholesterolMg)"
         notesText = meal.notes
+        portionEaten = .full
         saveAsPreviousMeal = true
         withAnimation(.easeInOut(duration: 0.2)) {
             showPreviousPicker = false
@@ -641,6 +725,8 @@ struct MacrosView: View {
                     .font(LedgerFont.serifMd(italic: true))
                     .foregroundStyle(LedgerColor.inkSecondary)
             } else {
+                MealPortionPickerRow(selection: $recipePortionEaten)
+
                 ForEach(store.savedRecipes.prefix(12)) { rec in
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -664,14 +750,27 @@ struct MacrosView: View {
 
                         Spacer()
 
-                        Button("+ Log 1×") {
+                        Button(recipePortionEaten == .full ? "+ Log" : "+ Log \(recipePortionEaten.shortLabel)") {
+                            let portion = recipePortionEaten
+                            let scaledKcal = portion.scale(rec.kcal)
+                            let roastNote = store.verifyPromptSuffix(
+                                for: .logMeal(
+                                    name: rec.title,
+                                    portion: portion,
+                                    baseKcal: rec.kcal,
+                                    scaledKcal: scaledKcal,
+                                    scaledSugarG: portion.scale(rec.sugarG),
+                                    scaledSodiumMg: portion.scale(rec.sodiumMg),
+                                    scaledCholesterolMg: portion.scale(rec.cholesterolMg)
+                                )
+                            ) ?? ""
                             pendingConfirm = PendingActionConfirmation(
                                 title: "Log Saved Recipe?",
-                                message: "Add 1 serving of \"\(rec.title)\" (\(rec.kcal) kcal) to \(DatabaseManager.mediumDateLabel(store.macroDate))?",
+                                message: "Add \(portion.shortLabel) of \"\(rec.title)\" (\(scaledKcal) kcal) to \(DatabaseManager.mediumDateLabel(store.macroDate))?\(roastNote)",
                                 confirmLabel: "Log Meal",
                                 isDestructive: false
                             ) {
-                                store.logRecipeToMacros(rec, servings: 1.0)
+                                store.logRecipeToMacros(rec, servings: portion.rawValue)
                             }
                         }
                         .buttonStyle(PrimaryActionButtonStyle())
@@ -690,50 +789,115 @@ struct MacrosView: View {
                 subtitle: "POWERED BY YOUR \(store.activeAIProvider.shortLabel) KEY"
             )
 
-            HStack(spacing: 8) {
-                TextField("e.g. 2 eggs, sourdough toast with butter, black coffee", text: $aiDescription)
-                    .font(LedgerFont.serifMd())
-                    .foregroundStyle(LedgerColor.inkPrimary)
-                    .warmRecessedField()
+            TextField("Describe meal & details (e.g. dressing, fillings, brand)...", text: $aiDescription, axis: .vertical)
+                .lineLimit(2...4)
+                .font(LedgerFont.serifMd())
+                .foregroundStyle(LedgerColor.inkPrimary)
+                .warmRecessedField()
 
-                Button(store.isEstimatingMacros ? "Working…" : "Estimate") {
-                    guard store.hasConfiguredAICredential else {
-                        missingAIFeatureName = "AI Meal Estimator"
-                        return
+            if let data = aiMealPhotoData, let uiImg = UIImage(data: data) {
+                HStack(spacing: 10) {
+                    Image(uiImage: uiImg)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 56, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("PHOTO ATTACHED")
+                            .font(LedgerFont.sansSm(semibold: true))
+                            .tracking(0.9)
+                            .foregroundStyle(LedgerColor.inkPrimary)
+                        Text("Used for volumetric context only (not saved to disk).")
+                            .font(LedgerFont.serifSmItalic())
+                            .foregroundStyle(LedgerColor.inkSecondary)
                     }
-                    let cleanDesc = aiDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !cleanDesc.isEmpty else {
-                        store.showToast("Describe what you ate")
-                        return
+
+                    Spacer()
+
+                    Button("Clear") {
+                        LedgerHaptics.light()
+                        aiMealPhotoData = nil
                     }
-                    pendingConfirm = PendingActionConfirmation(
-                        title: "Estimate Nutrition with \(store.activeAIProvider.displayName)?",
-                        message: "Sends your meal description to \(store.activeAIProvider.displayName) to estimate calories, macros, sodium, sugar, and cholesterol.",
-                        confirmLabel: "Run Estimate",
-                        isDestructive: false
-                    ) {
-                        Task {
-                            if let est = await store.estimateMealWithAI(description: cleanDesc) {
-                                foodName = est.name
-                                mealSlot = est.mealSlot
-                                kcalText = "\(est.kcal)"
-                                proteinText = "\(est.proteinG)"
-                                carbsText = "\(est.carbsG)"
-                                fatText = "\(est.fatG)"
-                                sodiumText = "\(est.sodiumMg)"
-                                sugarText = "\(est.sugarG)"
-                                cholesterolText = "\(est.cholesterolMg)"
-                                notesText = est.notes
-                                showAIEstimator = false
-                                showManualAdd = true
-                                aiDescription = ""
-                            }
+                    .buttonStyle(WarmActionButtonStyle(isActive: false))
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    LedgerHaptics.light()
+                    showAIMealCamera = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "camera")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Camera")
+                    }
+                }
+                .buttonStyle(WarmActionButtonStyle(isActive: false, fullWidth: true))
+                .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
+                .opacity(UIImagePickerController.isSourceTypeAvailable(.camera) ? 1.0 : 0.42)
+
+                PhotosPicker(selection: $aiPhotoPickerItem, matching: .images) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "photo")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Photo Library")
+                    }
+                    .uniformSecondaryButtonChrome(disabled: false, fullWidth: true)
+                }
+            }
+
+            Button(store.isEstimatingMacros ? "Working…" : "Estimate Nutrition") {
+                dismissLedgerKeyboard()
+                guard store.hasConfiguredAICredential else {
+                    missingAIFeatureName = "AI Meal Estimator"
+                    return
+                }
+                let cleanDesc = aiDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                let attachedPhoto = aiMealPhotoData
+                guard !cleanDesc.isEmpty || attachedPhoto != nil else {
+                    store.showToast("Describe your meal or attach a photo")
+                    return
+                }
+                let payloadNote: String = {
+                    if attachedPhoto != nil && !cleanDesc.isEmpty {
+                        return "Sends your meal photo and description to \(store.activeAIProvider.displayName) for volumetric calorie and macro estimation."
+                    } else if attachedPhoto != nil {
+                        return "Sends your meal photo to \(store.activeAIProvider.displayName) for volumetric calorie and macro estimation."
+                    } else {
+                        return "Sends your meal description to \(store.activeAIProvider.displayName) to estimate calories, macros, sodium, sugar, and cholesterol."
+                    }
+                }()
+                pendingConfirm = PendingActionConfirmation(
+                    title: "Estimate Nutrition with \(store.activeAIProvider.displayName)?",
+                    message: payloadNote,
+                    confirmLabel: "Run Estimate",
+                    isDestructive: false
+                ) {
+                    Task {
+                        if let est = await store.estimateMealWithAI(description: cleanDesc, imageData: attachedPhoto) {
+                            foodName = est.name
+                            mealSlot = est.mealSlot
+                            kcalText = "\(est.kcal)"
+                            proteinText = "\(est.proteinG)"
+                            carbsText = "\(est.carbsG)"
+                            fatText = "\(est.fatG)"
+                            sodiumText = "\(est.sodiumMg)"
+                            sugarText = "\(est.sugarG)"
+                            cholesterolText = "\(est.cholesterolMg)"
+                            notesText = est.notes
+                            portionEaten = .full
+                            showAIEstimator = false
+                            showManualAdd = true
+                            aiDescription = ""
+                            aiMealPhotoData = nil
                         }
                     }
                 }
-                .buttonStyle(PrimaryActionButtonStyle())
-                .disabled(store.isEstimatingMacros)
             }
+            .buttonStyle(PrimaryActionButtonStyle(fullWidth: true))
+            .disabled(store.isEstimatingMacros)
 
             if store.isEstimatingMacros {
                 InkLoadingQuillView(label: "Estimating nutrition with \(store.activeAIProvider.displayName)…")
@@ -779,7 +943,16 @@ struct MacrosView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .top, spacing: 10) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(entry.mealSlot.uppercased())
+                                let portionSuffix: String = {
+                                    if let p = MealPortionEaten.fromServings(entry.servings) {
+                                        return " · \(p.badgeLabel)"
+                                    }
+                                    if abs(entry.servings - 1.0) > 0.02 {
+                                        return " · \(String(format: "%.2g×", entry.servings))"
+                                    }
+                                    return ""
+                                }()
+                                Text("\(entry.mealSlot.uppercased())\(portionSuffix)")
                                     .font(LedgerFont.sansSm())
                                     .tracking(1.0)
                                     .foregroundStyle(LedgerColor.inkSecondary)
@@ -810,9 +983,12 @@ struct MacrosView: View {
                             Spacer()
 
                             Button {
+                                let roastNote = entry.logDate == store.todayDate
+                                    ? (store.verifyPromptSuffix(for: .deleteTodayMeal(name: entry.name)) ?? "")
+                                    : ""
                                 pendingConfirm = PendingActionConfirmation(
                                     title: "Delete Meal Entry?",
-                                    message: "Remove \"\(entry.name)\" (\(entry.kcal) kcal) from \(DatabaseManager.mediumDateLabel(store.macroDate))?",
+                                    message: "Remove \"\(entry.name)\" (\(entry.kcal) kcal) from \(DatabaseManager.mediumDateLabel(store.macroDate))?\(roastNote)",
                                     confirmLabel: "Delete",
                                     isDestructive: true
                                 ) {

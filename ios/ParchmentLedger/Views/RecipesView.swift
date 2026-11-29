@@ -21,6 +21,7 @@ struct RecipesView: View {
     @State private var missingAIFeatureName: String? = nil
     @State private var imageDisclaimerMessage: String? = nil
     @State private var imageErrorByRecipe: [String: String] = [:]
+    @State private var recipeLogPortion: MealPortionEaten = .full
 
     var body: some View {
         let savedFiltered = store.filteredRecipes(in: .saved)
@@ -570,16 +571,31 @@ struct RecipesView: View {
                             .foregroundStyle(LedgerColor.errorRust)
                     }
 
+                    MealPortionPickerRow(selection: $recipeLogPortion)
+
                     // Uniform 3-button Action Row: Log Macros | Share | Delete
                     HStack(spacing: 8) {
                         Button("+ Log Macros") {
+                            let portion = recipeLogPortion
+                            let scaledKcal = portion.scale(rec.kcal)
+                            let roastNote = store.verifyPromptSuffix(
+                                for: .logMeal(
+                                    name: rec.title,
+                                    portion: portion,
+                                    baseKcal: rec.kcal,
+                                    scaledKcal: scaledKcal,
+                                    scaledSugarG: portion.scale(rec.sugarG),
+                                    scaledSodiumMg: portion.scale(rec.sodiumMg),
+                                    scaledCholesterolMg: portion.scale(rec.cholesterolMg)
+                                )
+                            ) ?? ""
                             pendingConfirm = PendingActionConfirmation(
                                 title: "Log Recipe to Macros?",
-                                message: "Add 1 serving of \"\(rec.title)\" (\(rec.kcal) kcal) to \(DatabaseManager.mediumDateLabel(store.macroDate))?",
+                                message: "Add \(portion.shortLabel) of \"\(rec.title)\" (\(scaledKcal) kcal) to \(DatabaseManager.mediumDateLabel(store.macroDate))?\(roastNote)",
                                 confirmLabel: "Log Macros",
                                 isDestructive: false
                             ) {
-                                store.logRecipeToMacros(rec, servings: 1.0)
+                                store.logRecipeToMacros(rec, servings: portion.rawValue)
                             }
                         }
                         .buttonStyle(PrimaryActionButtonStyle(fullWidth: true))

@@ -1,7 +1,7 @@
 // MARK: - On-Device SQLite Persistence Engine
 //
 // Zero-server SQLite (`WAL` mode + foreign keys) serialized on a dedicated `DispatchQueue`.
-// Handles one-time folder migration from legacy `ParchmentLedger` -> `VeldaFitness`, seeds the
+// Handles one-time folder migration from legacy `VeldaFitness` / `ParchmentLedger` -> `Gristle`, seeds the
 // 588-item MoveKit exercise manifest, enforces 60-day TTL cleanup on unsaved recipe cache, and
 // computes workout progression and cycle regularity summaries locally.
 
@@ -14,7 +14,7 @@ private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.sel
 final class DatabaseManager: @unchecked Sendable {
     static let shared = DatabaseManager()
 
-    private let queue = DispatchQueue(label: "com.veldaapp.veldafitness.db")
+    private let queue = DispatchQueue(label: "com.veldallc.gristle.db")
     private var db: OpaquePointer?
 
     let rootDir: URL
@@ -31,11 +31,15 @@ final class DatabaseManager: @unchecked Sendable {
 
     private init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let newRoot = appSupport.appendingPathComponent("VeldaFitness", isDirectory: true)
+        let newRoot = appSupport.appendingPathComponent("Gristle", isDirectory: true)
+        let veldaRoot = appSupport.appendingPathComponent("VeldaFitness", isDirectory: true)
         let legacyRoot = appSupport.appendingPathComponent("ParchmentLedger", isDirectory: true)
-        if !FileManager.default.fileExists(atPath: newRoot.path),
-           FileManager.default.fileExists(atPath: legacyRoot.path) {
-            try? FileManager.default.moveItem(at: legacyRoot, to: newRoot)
+        if !FileManager.default.fileExists(atPath: newRoot.path) {
+            if FileManager.default.fileExists(atPath: veldaRoot.path) {
+                try? FileManager.default.moveItem(at: veldaRoot, to: newRoot)
+            } else if FileManager.default.fileExists(atPath: legacyRoot.path) {
+                try? FileManager.default.moveItem(at: legacyRoot, to: newRoot)
+            }
         }
         self.rootDir = newRoot
         self.savedMediaDir = rootDir.appendingPathComponent("media/saved", isDirectory: true)
@@ -3092,6 +3096,24 @@ final class DatabaseManager: @unchecked Sendable {
         return outImg.jpegData(compressionQuality: quality)
     }
 
+    /// Aspect-preserving in-memory JPEG compression for AI volumetric meal estimation.
+    static func compressAIVisionJPEG(_ data: Data, maxDimension: CGFloat = 1024, quality: CGFloat = 0.72) -> Data? {
+        guard let src = UIImage(data: data), src.size.width > 0, src.size.height > 0 else { return nil }
+        let longest = max(src.size.width, src.size.height)
+        let ratio = longest > maxDimension ? (maxDimension / longest) : 1.0
+        let targetSize = CGSize(
+            width: max(1, (src.size.width * ratio).rounded()),
+            height: max(1, (src.size.height * ratio).rounded())
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        let outImg = renderer.image { _ in
+            src.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+        return outImg.jpegData(compressionQuality: quality)
+    }
+
     private static func readRecipeRow(_ stmt: OpaquePointer) -> Recipe {
         let id = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
         let title = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
@@ -3333,7 +3355,8 @@ final class DatabaseManager: @unchecked Sendable {
         cholesterolMg: Int = 0,
         recipeId: String? = nil,
         notes: String = "",
-        saveAsReusableMeal: Bool = true
+        saveAsReusableMeal: Bool = true,
+        reusableBase: (kcal: Int, proteinG: Int, carbsG: Int, fatG: Int, sodiumMg: Int, sugarG: Int, cholesterolMg: Int)? = nil
     ) -> Int64 {
         queue.sync {
             let stamp = Self.nowISO()
@@ -3354,16 +3377,17 @@ final class DatabaseManager: @unchecked Sendable {
                 createdAt: stamp
             )
             if saveAsReusableMeal && (recipeId?.isEmpty ?? true) {
+                let base = reusableBase ?? (kcal, proteinG, carbsG, fatG, sodiumMg, sugarG, cholesterolMg)
                 upsertSavedMealInternal(
                     name: name,
                     defaultMealSlot: mealSlot,
-                    kcal: kcal,
-                    proteinG: proteinG,
-                    carbsG: carbsG,
-                    fatG: fatG,
-                    sodiumMg: sodiumMg,
-                    sugarG: sugarG,
-                    cholesterolMg: cholesterolMg,
+                    kcal: base.kcal,
+                    proteinG: base.proteinG,
+                    carbsG: base.carbsG,
+                    fatG: base.fatG,
+                    sodiumMg: base.sodiumMg,
+                    sugarG: base.sugarG,
+                    cholesterolMg: base.cholesterolMg,
                     notes: notes,
                     incrementUsage: true,
                     lastUsedAt: stamp,
@@ -3918,6 +3942,61 @@ final class DatabaseManager: @unchecked Sendable {
         }
     }
 
+    func consecutiveDaysOverLimit(metric: MacroMetric, limit: Int, endingAt dateISO: String, maxLookback: Int = 7) -> Int {
+        let points = macroHistoryPoints(metric: metric, endingAt: dateISO, days: max(2, maxLookback))
+        var streak = 0
+        for pt in points.reversed() {
+            if pt.value > limit {
+                streak += 1
+            } else {
+                break
+            }
+        }
+        return streak
+    }
+
+    func daysSinceLastCompletedWorkout(asOf dateISO: String) -> Int? {
+        queue.sync {
+            guard let db = db else { return nil }
+            var stmt: OpaquePointer?
+            let sql = "SELECT MAX(session_date) FROM workout_sets WHERE completed = 1 AND session_date <= ?"
+            var lastISO: String?
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_text(stmt, 1, dateISO, -1, SQLITE_TRANSIENT)
+                if sqlite3_step(stmt) == SQLITE_ROW {
+                    lastISO = sqlite3_column_text(stmt, 0).map { String(cString: $0) }
+                }
+            }
+            sqlite3_finalize(stmt)
+            guard let lastISO, !lastISO.isEmpty else { return nil }
+            let start = Self.dateFromISO(lastISO)
+            let end = Self.dateFromISO(dateISO)
+            let diff = Calendar(identifier: .gregorian).dateComponents([.day], from: start, to: end).day ?? 0
+            return max(0, diff)
+        }
+    }
+
+    func previousSessionMaxWeight(exerciseId: String, beforeDate dateISO: String) -> Double? {
+        queue.sync {
+            guard let db = db else { return nil }
+            var stmt: OpaquePointer?
+            let sql = """
+            SELECT MAX(weight) FROM workout_sets
+            WHERE exercise_id = ? AND completed = 1 AND session_date < ? AND weight > 0
+            """
+            var maxW: Double?
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_text(stmt, 1, exerciseId, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 2, dateISO, -1, SQLITE_TRANSIENT)
+                if sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_type(stmt, 0) != SQLITE_NULL {
+                    maxW = sqlite3_column_double(stmt, 0)
+                }
+            }
+            sqlite3_finalize(stmt)
+            return maxW
+        }
+    }
+
     private static func readMacroLogRow(_ stmt: OpaquePointer) -> MacroLogEntry {
         MacroLogEntry(
             id: sqlite3_column_int64(stmt, 0),
@@ -4200,7 +4279,7 @@ final class DatabaseManager: @unchecked Sendable {
                 isIrregular: true,
                 headline: "Irregular Cycle Pattern Observed",
                 observations: observations,
-                guidance: "Irregular, infrequent, or prolonged cycles can stem from many everyday factors—stress, training load, thyroid shifts, or Polycystic Ovary Syndrome (PCOS). Velda cannot diagnose any condition; consider sharing your exported cycle log with a physician."
+                guidance: "Irregular, infrequent, or prolonged cycles can stem from many everyday factors—stress, training load, thyroid shifts, or Polycystic Ovary Syndrome (PCOS). Gristle cannot diagnose any condition; consider sharing your exported cycle log with a physician."
             )
 
             return CycleSummary(
@@ -4312,7 +4391,7 @@ final class DatabaseManager: @unchecked Sendable {
 
         return VeldaFullSnapshot(
             schemaVersion: 3,
-            appName: "Velda Fitness",
+            appName: "Gristle",
             exportedAt: Self.nowISO(),
             weightUnit: unit,
             cycleTrackingEnabled: cycleEnabled,

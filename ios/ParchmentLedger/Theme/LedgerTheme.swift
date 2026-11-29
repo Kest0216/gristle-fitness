@@ -1,6 +1,6 @@
 // MARK: - Parchment Ledger Design System
 //
-// Defines the visual language for Velda Fitness:
+// Defines the visual language for Gristle (Velda LLC):
 // - Warm parchment surface palette (`LedgerColor`) with high-contrast ink tokens.
 // - Strict 3-size typography scale (`LedgerFont`: 20pt lg, 15pt md, 11pt sm) across serif & sans.
 // - Tactile button styles (`WarmActionButtonStyle`, `PrimaryActionButtonStyle`, `VerifiedActionButtonStyle`).
@@ -976,5 +976,29 @@ struct MuscleGroupFilterBar: View {
                         lineWidth: 0.8
                     )
             )
+    }
+}
+
+struct MealPortionPickerRow: View {
+    @Binding var selection: MealPortionEaten
+    var title: String = "AMOUNT EATEN"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(LedgerFont.sansSm())
+                .tracking(1.0)
+                .foregroundStyle(LedgerColor.inkSecondary)
+
+            HStack(spacing: 6) {
+                ForEach(MealPortionEaten.allCases) { option in
+                    Button(option.shortLabel) {
+                        LedgerHaptics.light()
+                        selection = option
+                    }
+                    .buttonStyle(WarmActionButtonStyle(isActive: selection == option, fullWidth: true))
+                }
+            }
+        }
     }
 }

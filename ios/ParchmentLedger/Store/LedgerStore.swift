@@ -3,7 +3,7 @@
 // Single `@MainActor` `ObservableObject` coordinating all 5 pillars (`Workouts`, `Macros`, `Recipes`,
 // `Cycle`, `Vault`). All personal data mutations persist synchronously via `DatabaseManager` and
 // credentials live in `KeychainStore`; optional BYO-AI requests (`AIProviderService`) and iCloud
-// sync (`CloudSyncService`) run asynchronously without any Velda-hosted backend.
+// sync (`CloudSyncService`) run asynchronously without any Velda LLC-hosted backend.
 
 import Foundation
 import SwiftUI
@@ -11,6 +11,20 @@ import SwiftUI
 enum RecipeDropdownKind {
     case meal
     case dietary
+}
+
+enum RoastVerifyEvent {
+    case logMeal(
+        name: String,
+        portion: MealPortionEaten,
+        baseKcal: Int,
+        scaledKcal: Int,
+        scaledSugarG: Int,
+        scaledSodiumMg: Int,
+        scaledCholesterolMg: Int
+    )
+    case deleteTodayMeal(name: String)
+    case removeWorkoutItem(name: String)
 }
 
 @MainActor
@@ -114,6 +128,12 @@ final class LedgerStore: ObservableObject {
     @Published var storage: StorageMetrics?
     @Published var toastMessage: String? = nil
 
+    // Roast Commentary (WTF-Forecast Style)
+    @Published var roastModeEnabled: Bool = false
+    @Published var roastAudience: RoastAudience = .unisex
+    @Published var roastNotificationsEnabled: Bool = false
+    @Published var activeRoastBanner: ActiveRoastBanner? = nil
+
     var selectedDow: Int {
         DatabaseManager.weekdayIndex(DatabaseManager.dateFromISO(selectedDate))
     }
@@ -152,7 +172,10 @@ final class LedgerStore: ObservableObject {
     private let openAIOAuth = OpenAIOAuthService.shared
     private let cloudSync = CloudSyncService.shared
     private let exporter = ExportShareService.shared
+    private let roastEngine = RoastEngine.shared
+    private let notifications = NotificationService.shared
     private var toastTask: Task<Void, Never>?
+    private var didRunLoadInRoast: Bool = false
 
     init() {
         keychain.migrateLegacySQLiteKeyIfNeeded(db: db)
@@ -178,6 +201,10 @@ final class LedgerStore: ObservableObject {
             activePillar = .workouts
         }
 
+        roastModeEnabled = db.getSetting("roast_mode_enabled", default: "0") == "1"
+        roastAudience = RoastAudience(rawValue: db.getSetting("roast_audience", default: RoastAudience.unisex.rawValue)) ?? .unisex
+        roastNotificationsEnabled = db.getSetting("roast_notifications_enabled", default: "0") == "1"
+
         reloadWorkoutState()
         reloadMacroState()
         reloadCycleState()
@@ -187,6 +214,11 @@ final class LedgerStore: ObservableObject {
         savedRecipes = recs.saved
         discoverRecipes = recs.discover
         pickerResults = db.fuzzySearchExercises(query: "", limit: 25)
+
+        if !didRunLoadInRoast {
+            didRunLoadInRoast = true
+            evaluateLoadInRoasts()
+        }
     }
 
     func refreshAll() {
@@ -397,6 +429,7 @@ final class LedgerStore: ObservableObject {
             openVideoIds.remove(ex.id)
         }
         showToast("Completed · \(ex.name)")
+        evaluatePostWorkoutSetRoasts(exerciseId: ex.id, exerciseName: ex.name, loggedWeight: ex.sets.last?.weight ?? ex.suggestedWeight)
     }
 
     func addWorkingSet(for ex: RoutineExerciseItem) {
@@ -414,6 +447,7 @@ final class LedgerStore: ObservableObject {
         reloadWorkoutState()
         LedgerHaptics.heavy()
         showToast("Working set logged")
+        evaluatePostWorkoutSetRoasts(exerciseId: ex.id, exerciseName: ex.name, loggedWeight: weight)
     }
 
     func updateSet(_ setItem: WorkoutSet, exerciseId: String, reps: Int, weight: Double, completed: Bool) {
@@ -427,12 +461,19 @@ final class LedgerStore: ObservableObject {
             completed: completed
         )
         reloadWorkoutState()
+        if completed {
+            let exName = workout?.exercises.first(where: { $0.id == exerciseId })?.name ?? "Exercise"
+            evaluatePostWorkoutSetRoasts(exerciseId: exerciseId, exerciseName: exName, loggedWeight: weight)
+        }
     }
 
     func deleteSet(_ setId: Int64) {
         db.deleteWorkoutSet(id: setId)
         reloadWorkoutState()
         LedgerHaptics.heavy()
+        if selectedDate == todayDate {
+            triggerSimpleWorkoutSkipRoast()
+        }
     }
 
     func openExercisePicker(for routineId: String) {
@@ -825,6 +866,9 @@ final class LedgerStore: ObservableObject {
         reloadWorkoutState()
         triggerInkWrite()
         showToast(removed > 1 ? "Removed \(removed) remaining entries" : "Removed from remaining schedule")
+        if selectedDate == todayDate {
+            triggerSimpleWorkoutSkipRoast()
+        }
     }
 
     func unassignRoutine(_ routineId: String, fromSelectedDateOnly: Bool) {
@@ -843,6 +887,9 @@ final class LedgerStore: ObservableObject {
             reloadWorkoutState()
             triggerInkWrite()
             showToast("Removed from \(DatabaseManager.shortDateLabel(selectedDate))")
+            if selectedDate == todayDate {
+                triggerSimpleWorkoutSkipRoast()
+            }
         } else {
             unassignRoutineAndRemaining(routineId)
         }
@@ -867,6 +914,9 @@ final class LedgerStore: ObservableObject {
         LedgerHaptics.heavy()
         triggerInkWrite()
         showToast("Cleared for \(DatabaseManager.shortDateLabel(selectedDate))")
+        if selectedDate == todayDate {
+            triggerSimpleWorkoutSkipRoast()
+        }
     }
 
     func removeRoutineFromWeeklyDay() {
@@ -916,7 +966,7 @@ final class LedgerStore: ObservableObject {
     func addMacroEntry(
         mealSlot: String,
         name: String,
-        servings: Double = 1.0,
+        portionEaten: MealPortionEaten = .full,
         kcal: Int,
         proteinG: Int,
         carbsG: Int,
@@ -933,37 +983,48 @@ final class LedgerStore: ObservableObject {
             showToast("Enter a meal or food name")
             return
         }
+        let loggedKcal = portionEaten.scale(kcal)
+        let loggedP = portionEaten.scale(proteinG)
+        let loggedC = portionEaten.scale(carbsG)
+        let loggedF = portionEaten.scale(fatG)
+        let loggedNa = portionEaten.scale(sodiumMg)
+        let loggedSugar = portionEaten.scale(sugarG)
+        let loggedChol = portionEaten.scale(cholesterolMg)
+
         db.addMacroLog(
             logDate: macroDate,
             mealSlot: mealSlot,
             name: clean,
-            servings: servings,
-            kcal: kcal,
-            proteinG: proteinG,
-            carbsG: carbsG,
-            fatG: fatG,
-            sodiumMg: sodiumMg,
-            sugarG: sugarG,
-            cholesterolMg: cholesterolMg,
+            servings: portionEaten.rawValue,
+            kcal: loggedKcal,
+            proteinG: loggedP,
+            carbsG: loggedC,
+            fatG: loggedF,
+            sodiumMg: loggedNa,
+            sugarG: loggedSugar,
+            cholesterolMg: loggedChol,
             recipeId: recipeId,
             notes: notes,
-            saveAsReusableMeal: saveToPrevious && (recipeId?.isEmpty ?? true)
+            saveAsReusableMeal: saveToPrevious && (recipeId?.isEmpty ?? true),
+            reusableBase: (kcal, proteinG, carbsG, fatG, sodiumMg, sugarG, cholesterolMg)
         )
         reloadMacroState()
         storage = db.getStorageMetrics()
         LedgerHaptics.heavy()
-        showToast("Logged \(clean)")
+        showToast(portionEaten == .full ? "Logged \(clean)" : "Logged \(portionEaten.shortLabel) · \(clean)")
+        evaluatePostMealRoasts(mealName: clean, baseKcal: kcal, loggedKcal: loggedKcal, portion: portionEaten, dateISO: macroDate)
     }
 
     func logSavedMeal(_ meal: SavedMeal, mealSlot: String? = nil, servings: Double = 1.0) {
         let mult = max(0.25, servings)
         let targetSlot = (mealSlot?.isEmpty == false) ? mealSlot! : meal.defaultMealSlot
+        let loggedKcal = Int(round(Double(meal.kcal) * mult))
         db.addMacroLog(
             logDate: macroDate,
             mealSlot: targetSlot,
             name: meal.name,
             servings: mult,
-            kcal: Int(round(Double(meal.kcal) * mult)),
+            kcal: loggedKcal,
             proteinG: Int(round(Double(meal.proteinG) * mult)),
             carbsG: Int(round(Double(meal.carbsG) * mult)),
             fatG: Int(round(Double(meal.fatG) * mult)),
@@ -979,6 +1040,8 @@ final class LedgerStore: ObservableObject {
         storage = db.getStorageMetrics()
         LedgerHaptics.heavy()
         showToast("Logged \(meal.name)")
+        let portion = MealPortionEaten.fromServings(mult) ?? .full
+        evaluatePostMealRoasts(mealName: meal.name, baseKcal: meal.kcal, loggedKcal: loggedKcal, portion: portion, dateISO: macroDate)
     }
 
     func deleteSavedMeal(_ id: String) {
@@ -993,6 +1056,12 @@ final class LedgerStore: ObservableObject {
         let mult = max(0.25, servings)
         let logDate = targetDate ?? macroDate
         let slot = ["Breakfast", "Lunch", "Dinner", "Snacks"].contains(recipe.mealType) ? recipe.mealType : "Dinner"
+        let noteText: String = {
+            if let portion = MealPortionEaten.fromServings(mult) {
+                return portion == .full ? "From saved recipe" : "\(portion.shortLabel) eaten · From saved recipe"
+            }
+            return String(format: "%.2g servings", mult)
+        }()
         db.addMacroLog(
             logDate: logDate,
             mealSlot: slot,
@@ -1006,7 +1075,7 @@ final class LedgerStore: ObservableObject {
             sugarG: Int(round(Double(recipe.sugarG) * mult)),
             cholesterolMg: Int(round(Double(recipe.cholesterolMg) * mult)),
             recipeId: recipe.id,
-            notes: mult == 1.0 ? "From saved recipe" : String(format: "%.2g servings", mult)
+            notes: noteText
         )
         if logDate == macroDate {
             reloadMacroState()
@@ -1014,6 +1083,9 @@ final class LedgerStore: ObservableObject {
         storage = db.getStorageMetrics()
         LedgerHaptics.heavy()
         showToast("Logged to Macros")
+        let loggedKcal = Int(round(Double(recipe.kcal) * mult))
+        let portion = MealPortionEaten.fromServings(mult) ?? .full
+        evaluatePostMealRoasts(mealName: recipe.title, baseKcal: recipe.kcal, loggedKcal: loggedKcal, portion: portion, dateISO: logDate)
     }
 
     func macroHistory(for metric: MacroMetric, days: Int) -> [MacroHistoryPoint] {
@@ -1021,24 +1093,39 @@ final class LedgerStore: ObservableObject {
     }
 
     func deleteMacroEntry(_ id: Int64) {
+        let deletedEntry = dailyMacros.entries.first { $0.id == id }
         db.deleteMacroLog(id: id)
         reloadMacroState()
         storage = db.getStorageMetrics()
         LedgerHaptics.heavy()
         showToast("Macro entry removed")
+        if let deletedEntry, deletedEntry.logDate == todayDate {
+            if let hit = roastEngine.evaluate(
+                trigger: .mealGuiltDeleteOrTiny,
+                domain: .macros,
+                severity: .low,
+                preferredChannel: .banner,
+                audience: roastAudience,
+                enabled: roastModeEnabled,
+                notificationsEnabled: roastNotificationsEnabled,
+                tokens: ["meal": deletedEntry.name]
+            ) {
+                dispatchRoastResult(hit, notifId: "meal_delete", title: "Gristle Saw That")
+            }
+        }
     }
 
-    func estimateMealWithAI(description: String) async -> EstimatedMealMacros? {
+    func estimateMealWithAI(description: String, imageData: Data? = nil) async -> EstimatedMealMacros? {
         let clean = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else {
-            showToast("Describe what you ate")
+        guard !clean.isEmpty || imageData != nil else {
+            showToast("Describe your meal or attach a photo")
             return nil
         }
         LedgerHaptics.medium()
         isEstimatingMacros = true
         macroAIError = nil
         do {
-            let est = try await ai.estimateMealMacros(description: clean)
+            let est = try await ai.estimateMealMacros(description: clean, imageData: imageData)
             isEstimatingMacros = false
             return est
         } catch {
@@ -1576,6 +1663,12 @@ final class LedgerStore: ObservableObject {
         LedgerHaptics.heavy()
         db.wipeAllUserData()
         keychain.wipeAllAICredentials()
+        db.setSetting("roast_mode_enabled", value: "0")
+        db.setSetting("roast_audience", value: RoastAudience.unisex.rawValue)
+        db.setSetting("roast_notifications_enabled", value: "0")
+        roastEngine.resetModerationState()
+        notifications.cancelAllRoastNotifications()
+        activeRoastBanner = nil
         lastPingResult = nil
         bootstrap()
         triggerInkWrite()
@@ -1613,6 +1706,500 @@ final class LedgerStore: ObservableObject {
             if !Task.isCancelled {
                 toastMessage = nil
             }
+        }
+    }
+
+    // MARK: - Roast Commentary & Moderation Wiring
+
+    func setRoastModeEnabled(_ enabled: Bool) {
+        LedgerHaptics.medium()
+        roastModeEnabled = enabled
+        db.setSetting("roast_mode_enabled", value: enabled ? "1" : "0")
+        if !enabled {
+            dismissRoastBanner()
+            notifications.cancelAllRoastNotifications()
+            showToast("Roast Mode off")
+        } else {
+            showToast("Unfiltered Commentary active")
+        }
+    }
+
+    func setRoastAudience(_ audience: RoastAudience) {
+        LedgerHaptics.light()
+        roastAudience = audience
+        db.setSetting("roast_audience", value: audience.rawValue)
+    }
+
+    func setRoastNotificationsEnabled(_ enabled: Bool) async {
+        LedgerHaptics.medium()
+        if enabled {
+            let granted = await notifications.requestPermission()
+            if granted {
+                roastNotificationsEnabled = true
+                db.setSetting("roast_notifications_enabled", value: "1")
+                showToast("Roast notifications enabled")
+            } else {
+                roastNotificationsEnabled = false
+                db.setSetting("roast_notifications_enabled", value: "0")
+                showToast("Enable notifications for Gristle in iOS Settings")
+            }
+        } else {
+            roastNotificationsEnabled = false
+            db.setSetting("roast_notifications_enabled", value: "0")
+            notifications.cancelAllRoastNotifications()
+            showToast("Roast notifications off")
+        }
+    }
+
+    func previewRoastBanner() {
+        LedgerHaptics.light()
+        let text = roastEngine.samplePreviewQuip(audience: roastAudience)
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            activeRoastBanner = ActiveRoastBanner(text: text, domain: .macros, cycles: 3)
+        }
+    }
+
+    func dismissRoastBanner() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+            activeRoastBanner = nil
+        }
+    }
+
+    func verifyPromptSuffix(for event: RoastVerifyEvent) -> String? {
+        guard roastModeEnabled else { return nil }
+
+        let evaluated: (channel: RoastChannel, text: String)?
+        switch event {
+        case .logMeal(let name, let portion, let baseKcal, let scaledKcal, let scaledSugarG, let scaledSodiumMg, let scaledCholMg):
+            let targets = macroTargets
+            let current = dailyMacros
+            let projectedKcal = current.kcal + scaledKcal
+            let projectedSugar = current.sugarG + scaledSugarG
+            let projectedSodium = current.sodiumMg + scaledSodiumMg
+            let projectedChol = current.cholesterolMg + scaledCholMg
+
+            let isMassiveFull = portion == .full && (scaledKcal >= 1000 || Double(scaledKcal) >= Double(max(1, targets.kcal)) * 0.55)
+            let isFullOvershoot = portion == .full && projectedKcal > targets.kcal && scaledKcal >= 250
+
+            if isMassiveFull {
+                evaluated = roastEngine.evaluate(
+                    trigger: .mealMassiveSingle,
+                    domain: .macros,
+                    severity: .high,
+                    preferredChannel: .verify,
+                    audience: roastAudience,
+                    enabled: roastModeEnabled,
+                    notificationsEnabled: roastNotificationsEnabled,
+                    tokens: ["meal": name, "kcal": "\(scaledKcal)"]
+                )
+            } else if isFullOvershoot {
+                evaluated = roastEngine.evaluate(
+                    trigger: .mealFullOvershoot,
+                    domain: .macros,
+                    severity: .medium,
+                    preferredChannel: .verify,
+                    audience: roastAudience,
+                    enabled: roastModeEnabled,
+                    notificationsEnabled: roastNotificationsEnabled,
+                    tokens: ["meal": name, "kcal": "\(scaledKcal)"]
+                )
+            } else if Double(projectedSugar) > Double(max(1, targets.sugarG)) * 1.10 && scaledSugarG > 0 {
+                evaluated = roastEngine.evaluate(
+                    trigger: .sugarSpike,
+                    domain: .macros,
+                    severity: .medium,
+                    preferredChannel: .verify,
+                    audience: roastAudience,
+                    enabled: roastModeEnabled,
+                    notificationsEnabled: roastNotificationsEnabled,
+                    tokens: ["meal": name]
+                )
+            } else if Double(projectedSodium) > Double(max(1, targets.sodiumMg)) * 1.10 && scaledSodiumMg > 0 {
+                evaluated = roastEngine.evaluate(
+                    trigger: .sodiumSpike,
+                    domain: .macros,
+                    severity: .medium,
+                    preferredChannel: .verify,
+                    audience: roastAudience,
+                    enabled: roastModeEnabled,
+                    notificationsEnabled: roastNotificationsEnabled,
+                    tokens: ["meal": name]
+                )
+            } else if Double(projectedChol) > Double(max(1, targets.cholesterolMg)) * 1.10 && scaledCholMg > 0 {
+                evaluated = roastEngine.evaluate(
+                    trigger: .cholesterolSpike,
+                    domain: .macros,
+                    severity: .medium,
+                    preferredChannel: .verify,
+                    audience: roastAudience,
+                    enabled: roastModeEnabled,
+                    notificationsEnabled: roastNotificationsEnabled,
+                    tokens: ["meal": name]
+                )
+            } else if portion == .quarter && baseKcal >= 600 {
+                evaluated = roastEngine.evaluate(
+                    trigger: .mealGuiltDeleteOrTiny,
+                    domain: .macros,
+                    severity: .low,
+                    preferredChannel: .verify,
+                    audience: roastAudience,
+                    enabled: roastModeEnabled,
+                    notificationsEnabled: roastNotificationsEnabled,
+                    tokens: ["meal": name]
+                )
+            } else {
+                evaluated = nil
+            }
+
+        case .deleteTodayMeal(let name):
+            evaluated = roastEngine.evaluate(
+                trigger: .mealGuiltDeleteOrTiny,
+                domain: .macros,
+                severity: .low,
+                preferredChannel: .verify,
+                audience: roastAudience,
+                enabled: roastModeEnabled,
+                notificationsEnabled: roastNotificationsEnabled,
+                tokens: ["meal": name]
+            )
+
+        case .removeWorkoutItem(let name):
+            evaluated = roastEngine.evaluate(
+                trigger: .workoutSkipOrRemove,
+                domain: .workouts,
+                severity: .medium,
+                preferredChannel: .verify,
+                audience: roastAudience,
+                enabled: roastModeEnabled,
+                notificationsEnabled: roastNotificationsEnabled,
+                tokens: ["exercise": name]
+            )
+        }
+
+        guard let result = evaluated else { return nil }
+        return "\n\n— \"\(result.text)\""
+    }
+
+    private func evaluateLoadInRoasts() {
+        guard roastModeEnabled else { return }
+        let targets = macroTargets
+        let streakChecks: [(MacroMetric, Int, String)] = [
+            (.sugar, targets.sugarG, "sugar"),
+            (.sodium, targets.sodiumMg, "sodium"),
+            (.cholesterol, targets.cholesterolMg, "cholesterol"),
+            (.kcal, targets.kcal, "calories"),
+        ]
+        for (metric, limit, label) in streakChecks {
+            let streak = db.consecutiveDaysOverLimit(metric: metric, limit: limit, endingAt: todayDate)
+            if streak >= 2 {
+                if let hit = roastEngine.evaluate(
+                    trigger: .nutrientStreak,
+                    domain: .macros,
+                    severity: .high,
+                    preferredChannel: .banner,
+                    audience: roastAudience,
+                    enabled: roastModeEnabled,
+                    notificationsEnabled: roastNotificationsEnabled,
+                    tokens: ["nutrient": label]
+                ) {
+                    dispatchRoastResult(hit, notifId: "nutrient_streak_\(metric.rawValue)", title: "Gristle · \(label.capitalized) Alert")
+                    return
+                }
+            }
+        }
+
+        if let gap = db.daysSinceLastCompletedWorkout(asOf: todayDate), gap >= 5 {
+            if let hit = roastEngine.evaluate(
+                trigger: .workoutHiatus,
+                domain: .workouts,
+                severity: .high,
+                preferredChannel: .banner,
+                audience: roastAudience,
+                enabled: roastModeEnabled,
+                notificationsEnabled: roastNotificationsEnabled,
+                tokens: ["days": "\(gap)"]
+            ) {
+                dispatchRoastResult(hit, notifId: "workout_hiatus", title: "Gristle · Missing in Action")
+            }
+        }
+
+        if roastNotificationsEnabled,
+           let gap = db.daysSinceLastCompletedWorkout(asOf: todayDate),
+           gap >= 4 {
+            if let notifText = roastEngine.evaluate(
+                trigger: .workoutHiatus,
+                domain: .workouts,
+                severity: .high,
+                preferredChannel: .notification,
+                audience: roastAudience,
+                enabled: roastModeEnabled,
+                notificationsEnabled: roastNotificationsEnabled,
+                tokens: ["days": "\(gap + 1)"]
+            ) {
+                notifications.scheduleRoastNotification(
+                    id: "workout_hiatus",
+                    title: "Gristle · Still Alive?",
+                    body: notifText.text,
+                    delaySeconds: 18 * 3600
+                )
+            }
+        }
+    }
+
+    private func evaluatePostMealRoasts(
+        mealName: String,
+        baseKcal: Int,
+        loggedKcal: Int,
+        portion: MealPortionEaten,
+        dateISO: String
+    ) {
+        guard roastModeEnabled, dateISO == todayDate else { return }
+
+        let totals = dailyMacros
+        let targets = macroTargets
+
+        // 1. Multi-day nutrient streaks
+        let streakChecks: [(MacroMetric, Int, String)] = [
+            (.sugar, targets.sugarG, "sugar"),
+            (.sodium, targets.sodiumMg, "sodium"),
+            (.cholesterol, targets.cholesterolMg, "cholesterol"),
+            (.kcal, targets.kcal, "calories"),
+        ]
+        for (metric, limit, label) in streakChecks {
+            let streak = db.consecutiveDaysOverLimit(metric: metric, limit: limit, endingAt: dateISO)
+            if streak >= 2 {
+                if let hit = roastEngine.evaluate(
+                    trigger: .nutrientStreak,
+                    domain: .macros,
+                    severity: .high,
+                    preferredChannel: .banner,
+                    audience: roastAudience,
+                    enabled: roastModeEnabled,
+                    notificationsEnabled: roastNotificationsEnabled,
+                    tokens: ["nutrient": label, "meal": mealName]
+                ) {
+                    dispatchRoastResult(hit, notifId: "nutrient_streak_\(metric.rawValue)", title: "Gristle · \(label.capitalized) Streak")
+                    return
+                }
+            }
+        }
+
+        // 2. Massive single full meal
+        if portion == .full && (loggedKcal >= 1000 || Double(loggedKcal) >= Double(max(1, targets.kcal)) * 0.55) {
+            if let hit = roastEngine.evaluate(
+                trigger: .mealMassiveSingle,
+                domain: .macros,
+                severity: .high,
+                preferredChannel: .banner,
+                audience: roastAudience,
+                enabled: roastModeEnabled,
+                notificationsEnabled: roastNotificationsEnabled,
+                tokens: ["meal": mealName, "kcal": "\(loggedKcal)"]
+            ) {
+                dispatchRoastResult(hit, notifId: "meal_massive", title: "Gristle · Portion Check", delaySeconds: 900)
+                return
+            }
+        }
+
+        // 3. Full portion pushing daily kcal over goal
+        if portion == .full && totals.kcal > targets.kcal && loggedKcal >= 250 {
+            if let hit = roastEngine.evaluate(
+                trigger: .mealFullOvershoot,
+                domain: .macros,
+                severity: .medium,
+                preferredChannel: .banner,
+                audience: roastAudience,
+                enabled: roastModeEnabled,
+                notificationsEnabled: roastNotificationsEnabled,
+                tokens: ["meal": mealName, "kcal": "\(loggedKcal)"]
+            ) {
+                dispatchRoastResult(hit, notifId: "meal_overshoot", title: "Gristle · Calorie Cap")
+                return
+            }
+        }
+
+        // 4. Single-day upper limit spikes (> 110%)
+        if Double(totals.sugarG) > Double(max(1, targets.sugarG)) * 1.10 {
+            if let hit = roastEngine.evaluate(
+                trigger: .sugarSpike,
+                domain: .macros,
+                severity: .medium,
+                preferredChannel: .banner,
+                audience: roastAudience,
+                enabled: roastModeEnabled,
+                notificationsEnabled: roastNotificationsEnabled,
+                tokens: ["meal": mealName]
+            ) {
+                dispatchRoastResult(hit, notifId: "sugar_spike", title: "Gristle · Sugar Alert")
+                return
+            }
+        }
+
+        if Double(totals.sodiumMg) > Double(max(1, targets.sodiumMg)) * 1.10 {
+            if let hit = roastEngine.evaluate(
+                trigger: .sodiumSpike,
+                domain: .macros,
+                severity: .medium,
+                preferredChannel: .banner,
+                audience: roastAudience,
+                enabled: roastModeEnabled,
+                notificationsEnabled: roastNotificationsEnabled,
+                tokens: ["meal": mealName]
+            ) {
+                dispatchRoastResult(hit, notifId: "sodium_spike", title: "Gristle · Sodium Alert")
+                return
+            }
+        }
+
+        if Double(totals.cholesterolMg) > Double(max(1, targets.cholesterolMg)) * 1.10 {
+            if let hit = roastEngine.evaluate(
+                trigger: .cholesterolSpike,
+                domain: .macros,
+                severity: .medium,
+                preferredChannel: .banner,
+                audience: roastAudience,
+                enabled: roastModeEnabled,
+                notificationsEnabled: roastNotificationsEnabled,
+                tokens: ["meal": mealName]
+            ) {
+                dispatchRoastResult(hit, notifId: "cholesterol_spike", title: "Gristle · Cholesterol Alert")
+                return
+            }
+        }
+
+        // 5. High calories, starving protein
+        if Double(totals.kcal) >= Double(max(1, targets.kcal)) * 0.80
+            && Double(totals.proteinG) < Double(max(1, targets.proteinG)) * 0.50 {
+            if let hit = roastEngine.evaluate(
+                trigger: .proteinDeficitHighCal,
+                domain: .macros,
+                severity: .low,
+                preferredChannel: .banner,
+                audience: roastAudience,
+                enabled: roastModeEnabled,
+                notificationsEnabled: roastNotificationsEnabled,
+                tokens: ["meal": mealName]
+            ) {
+                dispatchRoastResult(hit, notifId: "protein_deficit", title: "Gristle · Protein Check")
+                return
+            }
+        }
+
+        // 6. Tiny 1/4 log on a huge plate
+        if portion == .quarter && baseKcal >= 600 {
+            if let hit = roastEngine.evaluate(
+                trigger: .mealGuiltDeleteOrTiny,
+                domain: .macros,
+                severity: .low,
+                preferredChannel: .banner,
+                audience: roastAudience,
+                enabled: roastModeEnabled,
+                notificationsEnabled: roastNotificationsEnabled,
+                tokens: ["meal": mealName]
+            ) {
+                dispatchRoastResult(hit, notifId: "meal_tiny", title: "Gristle · Portion Check")
+            }
+        }
+    }
+
+    private func evaluatePostWorkoutSetRoasts(exerciseId: String, exerciseName: String, loggedWeight: Double) {
+        notifications.cancelWorkoutHiatusNotifications()
+        guard roastModeEnabled, selectedDate == todayDate else { return }
+
+        // 1. Full routine crushed
+        if let wk = workout, wk.totalExercises > 0, wk.completedExercises == wk.totalExercises {
+            if let hit = roastEngine.evaluate(
+                trigger: .workoutSessionCrushed,
+                domain: .workouts,
+                severity: .medium,
+                preferredChannel: .banner,
+                audience: roastAudience,
+                enabled: roastModeEnabled,
+                notificationsEnabled: roastNotificationsEnabled,
+                tokens: ["exercise": exerciseName]
+            ) {
+                dispatchRoastResult(hit, notifId: "workout_crushed", title: "Gristle · Session Done")
+                return
+            }
+        }
+
+        // 2. Regression vs trendline
+        if let exItem = workout?.exercises.first(where: { $0.id == exerciseId }) {
+            if exItem.progression.status == .no && exItem.progression.deltaPct <= -5.0 {
+                if let hit = roastEngine.evaluate(
+                    trigger: .workoutRegression,
+                    domain: .workouts,
+                    severity: .medium,
+                    preferredChannel: .banner,
+                    audience: roastAudience,
+                    enabled: roastModeEnabled,
+                    notificationsEnabled: roastNotificationsEnabled,
+                    tokens: ["exercise": exerciseName]
+                ) {
+                    dispatchRoastResult(hit, notifId: "workout_regression", title: "Gristle · Volume Dip")
+                    return
+                }
+            }
+
+            // 3. Ego lift or sandbag vs previous session max weight
+            if exItem.trackingType == "weighted", loggedWeight > 0,
+               let prevMax = db.previousSessionMaxWeight(exerciseId: exerciseId, beforeDate: selectedDate),
+               prevMax > 0 {
+                let ratio = loggedWeight / prevMax
+                if ratio >= 1.30 || ratio <= 0.65 {
+                    if let hit = roastEngine.evaluate(
+                        trigger: .workoutEgoOrSandbag,
+                        domain: .workouts,
+                        severity: .low,
+                        preferredChannel: .banner,
+                        audience: roastAudience,
+                        enabled: roastModeEnabled,
+                        notificationsEnabled: roastNotificationsEnabled,
+                        tokens: ["exercise": exerciseName]
+                    ) {
+                        dispatchRoastResult(hit, notifId: "workout_swing", title: "Gristle · Weight Check")
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    private func triggerSimpleWorkoutSkipRoast() {
+        guard roastModeEnabled else { return }
+        if let hit = roastEngine.evaluate(
+            trigger: .workoutSkipOrRemove,
+            domain: .workouts,
+            severity: .medium,
+            preferredChannel: .banner,
+            audience: roastAudience,
+            enabled: roastModeEnabled,
+            notificationsEnabled: roastNotificationsEnabled,
+            tokens: [:]
+        ) {
+            dispatchRoastResult(hit, notifId: "workout_skip", title: "Gristle · Workout Skip")
+        }
+    }
+
+    private func dispatchRoastResult(
+        _ result: (channel: RoastChannel, text: String),
+        notifId: String,
+        title: String,
+        delaySeconds: TimeInterval = 60
+    ) {
+        switch result.channel {
+        case .banner, .verify:
+            let domain: RoastDomain = notifId.hasPrefix("workout") ? .workouts : .macros
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                activeRoastBanner = ActiveRoastBanner(text: result.text, domain: domain, cycles: 3)
+            }
+        case .notification:
+            notifications.scheduleRoastNotification(
+                id: notifId,
+                title: title,
+                body: result.text,
+                delaySeconds: delaySeconds
+            )
         }
     }
 }

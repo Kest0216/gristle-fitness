@@ -37,17 +37,20 @@ struct VaultView: View {
                     preferencesSection(st)
                         .inkWritten(index: 2, epoch: store.inkWriteEpoch)
 
-                    aiProvidersSection
+                    roastCommentarySection
                         .inkWritten(index: 3, epoch: store.inkWriteEpoch)
 
-                    iCloudSection
+                    aiProvidersSection
                         .inkWritten(index: 4, epoch: store.inkWriteEpoch)
 
-                    exportImportSection
+                    iCloudSection
                         .inkWritten(index: 5, epoch: store.inkWriteEpoch)
 
-                    aboutLegalWipeSection
+                    exportImportSection
                         .inkWritten(index: 6, epoch: store.inkWriteEpoch)
+
+                    aboutLegalWipeSection
+                        .inkWritten(index: 7, epoch: store.inkWriteEpoch)
                 }
                 .padding(.top, 6)
                 .padding(.bottom, 56)
@@ -218,6 +221,106 @@ struct VaultView: View {
                 Text("Unsaved recipe searches clear automatically after 60 days. Your saved logs never expire.")
                     .font(LedgerFont.serifMd(italic: true))
                     .foregroundStyle(LedgerColor.inkSecondary)
+            }
+            .softPanel()
+        }
+    }
+
+    // MARK: - Unfiltered Commentary (Roast Mode)
+
+    private var roastCommentarySection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionHeaderView(
+                title: "Unfiltered Commentary",
+                subtitle: store.roastModeEnabled ? "18+ ROASTS ACTIVE · WORKOUTS & MACROS" : "OFF · CALM JOURNAL MODE"
+            )
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Text("Roast Mode")
+                        .font(LedgerFont.serifMd(semibold: true))
+                        .foregroundStyle(LedgerColor.inkPrimary)
+                    Spacer()
+                    HStack(spacing: 8) {
+                        Button("Off") {
+                            store.setRoastModeEnabled(false)
+                        }
+                        .buttonStyle(WarmActionButtonStyle(isActive: !store.roastModeEnabled))
+
+                        Button("Unfiltered") {
+                            guard !store.roastModeEnabled else { return }
+                            LedgerHaptics.light()
+                            pendingConfirm = PendingActionConfirmation(
+                                title: "Enable Unfiltered Commentary (18+)?",
+                                message: "Turns on blunt, profanity-laced WTF-style roasts strictly inside Workouts & Macros. Purely comedic banter—never medical advice—and throttled so it stays funny.",
+                                confirmLabel: "Turn On",
+                                isDestructive: false
+                            ) {
+                                store.setRoastModeEnabled(true)
+                            }
+                        }
+                        .buttonStyle(WarmActionButtonStyle(isActive: store.roastModeEnabled))
+                    }
+                }
+
+                if store.roastModeEnabled {
+                    Divider().opacity(0.25)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("ROAST TARGET")
+                            .font(LedgerFont.sansSm())
+                            .tracking(1.0)
+                            .foregroundStyle(LedgerColor.inkSecondary)
+
+                        HStack(spacing: 8) {
+                            ForEach(RoastAudience.allCases) { target in
+                                Button(target.label) {
+                                    store.setRoastAudience(target)
+                                }
+                                .buttonStyle(WarmActionButtonStyle(isActive: store.roastAudience == target, fullWidth: true))
+                            }
+                        }
+                    }
+
+                    Divider().opacity(0.25)
+
+                    HStack(spacing: 12) {
+                        Text("Roast Notifications")
+                            .font(LedgerFont.serifMd(semibold: true))
+                            .foregroundStyle(LedgerColor.inkPrimary)
+                        Spacer()
+                        HStack(spacing: 8) {
+                            Button("Off") {
+                                Task { await store.setRoastNotificationsEnabled(false) }
+                            }
+                            .buttonStyle(WarmActionButtonStyle(isActive: !store.roastNotificationsEnabled))
+
+                            Button("On") {
+                                Task { await store.setRoastNotificationsEnabled(true) }
+                            }
+                            .buttonStyle(WarmActionButtonStyle(isActive: store.roastNotificationsEnabled))
+                        }
+                    }
+
+                    Text("Throttled automatically (max 4/day, 1 notification/day) so quips stay funny instead of constant.")
+                        .font(LedgerFont.serifMd(italic: true))
+                        .foregroundStyle(LedgerColor.inkSecondary)
+
+                    Button {
+                        store.previewRoastBanner()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "flame.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("Preview Banner")
+                        }
+                    }
+                    .buttonStyle(WarmActionButtonStyle(isActive: false, fullWidth: true))
+                } else {
+                    Text("Optional light-hearted banter for Workouts & Macros, off by default.")
+                        .font(LedgerFont.serifMd(italic: true))
+                        .foregroundStyle(LedgerColor.inkSecondary)
+                }
             }
             .softPanel()
         }
@@ -484,7 +587,7 @@ struct VaultView: View {
             )
 
             VStack(alignment: .leading, spacing: 10) {
-                Text("Velda has no servers. Sync straight to your own iCloud Drive or private Apple Cloud storage.")
+                Text("Gristle has no servers. Sync straight to your own iCloud Drive or private Apple Cloud storage.")
                     .font(LedgerFont.serifMd(italic: true))
                     .foregroundStyle(LedgerColor.inkSecondary)
 
@@ -590,25 +693,25 @@ struct VaultView: View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeaderView(
                 title: "Legal, Open Source & Support",
-                subtitle: "VELDA FITNESS · VELDAAPP.COM"
+                subtitle: "GRISTLE · GRISTLE.INFO · VELDA LLC"
             )
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
-                    if let home = URL(string: "https://veldaapp.com") {
+                    if let home = URL(string: "https://gristle.info") {
                         Link("Website ↗", destination: home)
                     }
-                    if let priv = URL(string: "https://veldaapp.com/privacy.html") {
+                    if let priv = URL(string: "https://gristle.info/privacy.html") {
                         Link("Privacy ↗", destination: priv)
                     }
-                    if let tos = URL(string: "https://veldaapp.com/terms.html") {
+                    if let tos = URL(string: "https://gristle.info/terms.html") {
                         Link("Terms ↗", destination: tos)
                     }
                     if let gh = URL(string: "https://github.com/Kest0216/velda-fitness") {
                         Link("GitHub ↗", destination: gh)
                     }
                     Spacer()
-                    if let mail = URL(string: "mailto:support@veldaapp.com") {
+                    if let mail = URL(string: "mailto:support@gristle.info") {
                         Link("Email", destination: mail)
                     }
                 }
@@ -627,7 +730,7 @@ struct VaultView: View {
                 }
                 .buttonStyle(WarmActionButtonStyle(isActive: false, fullWidth: true))
 
-                Text("Velda Fitness is an informational personal journal—not medical advice—and is provided \"as is\" with no obligation for perpetual updates. Open source on GitHub.")
+                Text("Gristle (Velda LLC) is an informational personal journal—not medical advice—and is provided \"as is\" with no obligation for perpetual updates. Open source on GitHub.")
                     .font(LedgerFont.serifMd(italic: true))
                     .foregroundStyle(LedgerColor.inkSecondary)
 

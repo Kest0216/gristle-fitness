@@ -40,7 +40,7 @@ struct MedicalSourcesSheet: View {
                                 .tracking(1.4)
                                 .foregroundStyle(LedgerColor.errorRust)
 
-                            Text("Velda Fitness is an informational personal wellness ledger, not a medical device or diagnostic tool. Nutrition targets, cycle phase colors, and irregular-cycle alerts are general educational patterns only. Always consult a qualified physician or healthcare provider before making medical, dietary, or reproductive health decisions.")
+                            Text("Gristle (Velda LLC) is an informational personal wellness ledger, not a medical device or diagnostic tool. Nutrition targets, cycle phase colors, and irregular-cycle alerts are general educational patterns only. Always consult a qualified physician or healthcare provider before making medical, dietary, or reproductive health decisions.")
                                 .font(LedgerFont.serifMd())
                                 .foregroundStyle(LedgerColor.inkPrimary)
                         }

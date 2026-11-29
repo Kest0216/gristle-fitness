@@ -1,14 +1,20 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "velda-fitness",
-  "compatibility_date": "2026-11-24",
+  "name": "gristle",
+  "compatibility_date": "2026-11-29",
   "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
   "assets": {
     "directory": "./website",
     "not_found_handling": "404-page"
   },
   "routes": [
-    { "pattern": "veldaapp.com", "custom_domain": true },
-    { "pattern": "www.veldaapp.com", "custom_domain": true }
+    { "pattern": "gristle.info", "custom_domain": true },
+    { "pattern": "www.gristle.info", "custom_domain": true }
   ]
 }
