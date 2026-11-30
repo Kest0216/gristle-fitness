@@ -1,0 +1,4 @@
+// Default credential-free signing configuration.
+// Local Apple Developer Team ID is loaded automatically from gitignored `Signing.local.xcconfig` when present.
+DEVELOPMENT_TEAM =
+#include? "Signing.local.xcconfig"

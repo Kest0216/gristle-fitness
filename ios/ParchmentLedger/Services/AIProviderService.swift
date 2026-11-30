@@ -107,8 +107,8 @@ final class AIProviderService: @unchecked Sendable {
     // MARK: - Active Provider Resolution
 
     func activeProvider() -> AIProvider {
-        let raw = DatabaseManager.shared.getSetting("active_ai_provider", default: AIProvider.gemini.rawValue)
-        return AIProvider(rawValue: raw) ?? .gemini
+        let raw = DatabaseManager.shared.getSetting("active_ai_provider", default: "")
+        return KeychainStore.shared.resolveActiveProvider(sqlValue: raw)
     }
 
     func resolveToken(for provider: AIProvider, overrideKey: String? = nil) async throws -> (mode: AIAuthMode, token: String) {
@@ -148,6 +148,7 @@ final class AIProviderService: @unchecked Sendable {
             }
 
             let modelLabel: String
+            let resp: [String: Any]
             switch provider {
             case .gemini:
                 modelLabel = "gemini-4-hydrogen"
@@ -156,7 +157,14 @@ final class AIProviderService: @unchecked Sendable {
                     "input": "Reply with OK.",
                     "generation_config": ["thinking_level": "low"],
                 ]
-                _ = try await postGemini(apiKey: token, payload: payload)
+                resp = try await postGemini(
+                    apiKey: token,
+                    payload: payload,
+                    authMode: authMode,
+                    feature: .ping,
+                    requestedModel: modelLabel,
+                    note: "Test Ping"
+                )
             case .openai:
                 modelLabel = "gpt-6-luna"
                 let payload: [String: Any] = [
@@ -164,7 +172,14 @@ final class AIProviderService: @unchecked Sendable {
                     "input": "Reply with OK.",
                     "max_output_tokens": 16,
                 ]
-                _ = try await postOpenAI(bearer: token, payload: payload)
+                resp = try await postOpenAI(
+                    bearer: token,
+                    payload: payload,
+                    authMode: authMode,
+                    feature: .ping,
+                    requestedModel: modelLabel,
+                    note: "Test Ping"
+                )
             case .anthropic:
                 modelLabel = "claude-haiku-5-5"
                 let payload: [String: Any] = [
@@ -172,17 +187,26 @@ final class AIProviderService: @unchecked Sendable {
                     "max_tokens": 16,
                     "messages": [["role": "user", "content": "Reply with OK."]],
                 ]
-                _ = try await postAnthropic(apiKey: token, payload: payload)
+                resp = try await postAnthropic(
+                    apiKey: token,
+                    payload: payload,
+                    authMode: authMode,
+                    feature: .ping,
+                    requestedModel: modelLabel,
+                    note: "Test Ping"
+                )
             }
 
+            let usage = extractTokenUsage(provider: provider, response: resp)
             let ms = max(1, Int(Date().timeIntervalSince(start) * 1000.0))
+            let tokSuffix = usage.usageReported ? " · \(usage.totalTokens) tok" : ""
             return AIPingResult(
                 provider: provider,
                 authMode: authMode,
                 success: true,
                 latencyMs: ms,
                 modelLabel: modelLabel,
-                message: "Operational · \(ms) ms (\(modelLabel))",
+                message: "Operational · \(ms) ms (\(modelLabel)\(tokSuffix))",
                 timestampISO: DatabaseManager.nowISO()
             )
         } catch {
@@ -208,7 +232,7 @@ final class AIProviderService: @unchecked Sendable {
         cacheMediaDir: URL
     ) async throws -> [Recipe] {
         let provider = activeProvider()
-        let (_, token) = try await resolveToken(for: provider)
+        let (authMode, token) = try await resolveToken(for: provider)
 
         var parts = [
             "Use live web search to find 7 real, well-rated web recipes matching: '\(query)' (interpret casual phrasing, cravings, or typos naturally)."
@@ -265,7 +289,10 @@ final class AIProviderService: @unchecked Sendable {
 
         let rawText = try await executeStructuredJSON(
             provider: provider,
+            authMode: authMode,
             token: token,
+            feature: .recipeDiscover,
+            note: "Search: \(String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48)))",
             systemInstruction: "You are a culinary researcher returning verified live web recipes with accurate macro estimates.",
             prompt: prompt,
             schemaName: "gristle_recipes",
@@ -352,7 +379,7 @@ final class AIProviderService: @unchecked Sendable {
 
     func buildRoutine(userInstruction: String, includeCustomExercises: Bool = true) async throws -> GeneratedRoutinePlan {
         let provider = activeProvider()
-        let (_, token) = try await resolveToken(for: provider)
+        let (authMode, token) = try await resolveToken(for: provider)
 
         let cleanPrompt = userInstruction.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanPrompt.isEmpty else {
@@ -403,7 +430,10 @@ final class AIProviderService: @unchecked Sendable {
 
         let rawText = try await executeStructuredJSON(
             provider: provider,
+            authMode: authMode,
             token: token,
+            feature: .routineBuild,
+            note: String(cleanPrompt.prefix(60)),
             systemInstruction: systemInstruction,
             prompt: prompt,
             schemaName: "gristle_routine",
@@ -437,7 +467,7 @@ final class AIProviderService: @unchecked Sendable {
 
     func estimateMealMacros(description: String, imageData: Data? = nil) async throws -> EstimatedMealMacros {
         let provider = activeProvider()
-        let (_, token) = try await resolveToken(for: provider)
+        let (authMode, token) = try await resolveToken(for: provider)
 
         let clean = description.trimmingCharacters(in: .whitespacesAndNewlines)
         let compressedJPEG = imageData.flatMap { DatabaseManager.compressAIVisionJPEG($0) }
@@ -484,9 +514,19 @@ final class AIProviderService: @unchecked Sendable {
             """
         }
 
+        let runNote: String = {
+            if compressedJPEG != nil {
+                return clean.isEmpty ? "Meal photo" : "Photo · \(String(clean.prefix(48)))"
+            }
+            return String(clean.prefix(60))
+        }()
+
         let rawText = try await executeStructuredJSON(
             provider: provider,
+            authMode: authMode,
             token: token,
+            feature: .macroEstimate,
+            note: runNote,
             systemInstruction: "You are a precise nutrition logger estimating realistic kcal, macronutrients, and micronutrients from text and visual volumetric plate context.",
             prompt: prompt,
             schemaName: "gristle_meal_macros",
@@ -529,7 +569,7 @@ final class AIProviderService: @unchecked Sendable {
         }
 
         let provider = activeProvider()
-        let (_, token) = try await resolveToken(for: provider)
+        let (authMode, token) = try await resolveToken(for: provider)
         let isURL = clean.lowercased().hasPrefix("http://") || clean.lowercased().hasPrefix("https://")
 
         let prompt = """
@@ -570,7 +610,10 @@ final class AIProviderService: @unchecked Sendable {
 
         let rawText = try await executeStructuredJSON(
             provider: provider,
+            authMode: authMode,
             token: token,
+            feature: .recipeImport,
+            note: isURL ? String(clean.prefix(60)) : "Text import (\(clean.count) chars)",
             systemInstruction: "You are a culinary assistant parsing arbitrary recipe text, markdown, JSON, or web pages into a structured recipe with accurate per-serving macro and micronutrient estimates.",
             prompt: prompt,
             schemaName: "gristle_imported_recipe",
@@ -633,8 +676,9 @@ final class AIProviderService: @unchecked Sendable {
 
         switch provider {
         case .gemini:
+            let modelId = "gemini-nano-banana-2.1"
             let payload: [String: Any] = [
-                "model": "gemini-nano-banana-2.1",
+                "model": modelId,
                 "input": prompt,
                 "response_format": [
                     "type": "image",
@@ -643,20 +687,28 @@ final class AIProviderService: @unchecked Sendable {
                     "image_size": "1K",
                 ],
             ]
-            let resp = try await postGemini(apiKey: token, payload: payload)
+            let resp = try await postGemini(
+                apiKey: token,
+                payload: payload,
+                authMode: mode,
+                feature: .recipeImage,
+                requestedModel: modelId,
+                note: String(title.prefix(60))
+            )
             guard let data = extractGeminiImageData(resp) else {
                 throw AIProviderError.invalidResponse("Gemini did not return an image.")
             }
             return data
 
         case .openai:
+            let modelId = "gpt-image-1"
             let endpoint = URL(string: "https://api.openai.com/v1/images/generations")!
             var req = URLRequest(url: endpoint)
             req.httpMethod = "POST"
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             let body: [String: Any] = [
-                "model": "gpt-image-1",
+                "model": modelId,
                 "prompt": prompt,
                 "n": 1,
                 "size": "1024x1024",
@@ -664,17 +716,22 @@ final class AIProviderService: @unchecked Sendable {
             ]
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-            let (data, resp) = try await session.data(for: req)
-            if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
-                if mode == .signIn && (http.statusCode == 401 || http.statusCode == 403) {
-                    throw AIProviderError.apiError("OpenAI image generation requires an OpenAI API key with image access (ChatGPT subscription sign-in may not cover the Images endpoint). You can add an OpenAI API key or switch to Gemini in Vault.")
+            let obj = try await sendAuditedJSONRequest(
+                req,
+                provider: .openai,
+                providerName: "OpenAI Images",
+                authMode: mode,
+                feature: .recipeImage,
+                requestedModel: modelId,
+                note: String(title.prefix(60))
+            ) { statusCode, _ in
+                if mode == .signIn && (statusCode == 401 || statusCode == 403) {
+                    return "OpenAI image generation requires an OpenAI API key with image access (ChatGPT subscription sign-in may not cover the Images endpoint). You can add an OpenAI API key or switch to Gemini in Vault."
                 }
-                let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
-                throw AIProviderError.apiError("OpenAI Images HTTP \(http.statusCode): \(String(msg.prefix(240)))")
+                return nil
             }
 
-            guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let arr = obj["data"] as? [[String: Any]],
+            guard let arr = obj["data"] as? [[String: Any]],
                   let first = arr.first else {
                 throw AIProviderError.invalidResponse("OpenAI returned an unexpected image payload.")
             }
@@ -697,7 +754,10 @@ final class AIProviderService: @unchecked Sendable {
 
     private func executeStructuredJSON(
         provider: AIProvider,
+        authMode: AIAuthMode,
         token: String,
+        feature: AIRunFeature,
+        note: String,
         systemInstruction: String,
         prompt: String,
         schemaName: String,
@@ -707,6 +767,7 @@ final class AIProviderService: @unchecked Sendable {
     ) async throws -> String {
         switch provider {
         case .gemini:
+            let modelId = "gemini-4-hydrogen"
             let geminiInput: Any = {
                 guard let img = imageJPEGData else { return prompt }
                 return [
@@ -715,7 +776,7 @@ final class AIProviderService: @unchecked Sendable {
                 ]
             }()
             var payload: [String: Any] = [
-                "model": "gemini-4-hydrogen",
+                "model": modelId,
                 "system_instruction": systemInstruction,
                 "input": geminiInput,
                 "generation_config": ["thinking_level": "low"],
@@ -728,7 +789,14 @@ final class AIProviderService: @unchecked Sendable {
             if enableWebSearch {
                 payload["tools"] = [["type": "google_search"]]
             }
-            let resp = try await postGemini(apiKey: token, payload: payload)
+            let resp = try await postGemini(
+                apiKey: token,
+                payload: payload,
+                authMode: authMode,
+                feature: feature,
+                requestedModel: modelId,
+                note: note
+            )
             let txt = extractGeminiText(resp)
             if txt.isEmpty {
                 throw AIProviderError.invalidResponse("Gemini returned an empty response.")
@@ -736,6 +804,7 @@ final class AIProviderService: @unchecked Sendable {
             return txt
 
         case .openai:
+            let modelId = "gpt-6.2-sol"
             let openAIInput: Any = {
                 guard let img = imageJPEGData else { return prompt }
                 return [[
@@ -747,7 +816,7 @@ final class AIProviderService: @unchecked Sendable {
                 ]]
             }()
             var payload: [String: Any] = [
-                "model": "gpt-6.2-sol",
+                "model": modelId,
                 "instructions": systemInstruction,
                 "input": openAIInput,
                 "text": [
@@ -762,7 +831,14 @@ final class AIProviderService: @unchecked Sendable {
             if enableWebSearch {
                 payload["tools"] = [["type": "web_search", "search_context_size": "low"]]
             }
-            let resp = try await postOpenAI(bearer: token, payload: payload)
+            let resp = try await postOpenAI(
+                bearer: token,
+                payload: payload,
+                authMode: authMode,
+                feature: feature,
+                requestedModel: modelId,
+                note: note
+            )
             let txt = extractOpenAIText(resp)
             if txt.isEmpty {
                 throw AIProviderError.invalidResponse("OpenAI returned an empty response.")
@@ -770,6 +846,7 @@ final class AIProviderService: @unchecked Sendable {
             return txt
 
         case .anthropic:
+            let modelId = "claude-sonnet-5-5"
             let anthropicContent: Any = {
                 guard let img = imageJPEGData else { return prompt }
                 return [
@@ -785,7 +862,7 @@ final class AIProviderService: @unchecked Sendable {
                 ]
             }()
             var payload: [String: Any] = [
-                "model": "claude-sonnet-5-5",
+                "model": modelId,
                 "max_tokens": 4096,
                 "system": systemInstruction,
                 "messages": [
@@ -801,7 +878,14 @@ final class AIProviderService: @unchecked Sendable {
             if enableWebSearch {
                 payload["tools"] = [["type": "web_search_20260209", "name": "web_search"]]
             }
-            let resp = try await postAnthropic(apiKey: token, payload: payload)
+            let resp = try await postAnthropic(
+                apiKey: token,
+                payload: payload,
+                authMode: authMode,
+                feature: feature,
+                requestedModel: modelId,
+                note: note
+            )
             let txt = extractAnthropicText(resp)
             if txt.isEmpty {
                 throw AIProviderError.invalidResponse("Claude returned an empty response.")
@@ -810,45 +894,342 @@ final class AIProviderService: @unchecked Sendable {
         }
     }
 
-    private func postGemini(apiKey: String, payload: [String: Any]) async throws -> [String: Any] {
+    private func postGemini(
+        apiKey: String,
+        payload: [String: Any],
+        authMode: AIAuthMode,
+        feature: AIRunFeature,
+        requestedModel: String,
+        note: String
+    ) async throws -> [String: Any] {
         var req = URLRequest(url: geminiEndpoint)
         req.httpMethod = "POST"
         req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(geminiRevision, forHTTPHeaderField: "Api-Revision")
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        return try await sendJSONRequest(req, providerName: "Gemini")
+        return try await sendAuditedJSONRequest(
+            req,
+            provider: .gemini,
+            providerName: "Gemini",
+            authMode: authMode,
+            feature: feature,
+            requestedModel: requestedModel,
+            note: note
+        )
     }
 
-    private func postOpenAI(bearer: String, payload: [String: Any]) async throws -> [String: Any] {
+    private func postOpenAI(
+        bearer: String,
+        payload: [String: Any],
+        authMode: AIAuthMode,
+        feature: AIRunFeature,
+        requestedModel: String,
+        note: String
+    ) async throws -> [String: Any] {
         var req = URLRequest(url: openAIEndpoint)
         req.httpMethod = "POST"
         req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        return try await sendJSONRequest(req, providerName: "OpenAI")
+        return try await sendAuditedJSONRequest(
+            req,
+            provider: .openai,
+            providerName: "OpenAI",
+            authMode: authMode,
+            feature: feature,
+            requestedModel: requestedModel,
+            note: note
+        )
     }
 
-    private func postAnthropic(apiKey: String, payload: [String: Any]) async throws -> [String: Any] {
+    private func postAnthropic(
+        apiKey: String,
+        payload: [String: Any],
+        authMode: AIAuthMode,
+        feature: AIRunFeature,
+        requestedModel: String,
+        note: String
+    ) async throws -> [String: Any] {
         var req = URLRequest(url: anthropicEndpoint)
         req.httpMethod = "POST"
         req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         req.setValue(anthropicVersion, forHTTPHeaderField: "anthropic-version")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-        return try await sendJSONRequest(req, providerName: "Anthropic")
+        return try await sendAuditedJSONRequest(
+            req,
+            provider: .anthropic,
+            providerName: "Anthropic",
+            authMode: authMode,
+            feature: feature,
+            requestedModel: requestedModel,
+            note: note
+        )
     }
 
-    private func sendJSONRequest(_ req: URLRequest, providerName: String) async throws -> [String: Any] {
-        let (data, resp) = try await session.data(for: req)
-        if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
-            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
-            throw AIProviderError.apiError("\(providerName) HTTP \(http.statusCode): \(String(msg.prefix(240)))")
+    private func sendAuditedJSONRequest(
+        _ req: URLRequest,
+        provider: AIProvider,
+        providerName: String,
+        authMode: AIAuthMode,
+        feature: AIRunFeature,
+        requestedModel: String,
+        note: String,
+        customHTTPError: ((Int, Data) -> String?)? = nil
+    ) async throws -> [String: Any] {
+        let started = Date()
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await session.data(for: req)
+        } catch {
+            let ms = max(1, Int(Date().timeIntervalSince(started) * 1000.0))
+            DatabaseManager.shared.recordAIRun(
+                provider: provider,
+                authMode: authMode,
+                feature: feature,
+                model: requestedModel,
+                succeeded: false,
+                httpStatus: 0,
+                latencyMs: ms,
+                usage: .zero,
+                requestId: "",
+                note: String(error.localizedDescription.prefix(180))
+            )
+            throw error
         }
+
+        let ms = max(1, Int(Date().timeIntervalSince(started) * 1000.0))
+        let http = resp as? HTTPURLResponse
+        let statusCode = http?.statusCode ?? 200
+        let headerReqId = Self.extractHeaderRequestId(from: http)
+
+        if statusCode >= 400 {
+            let parsedErrObj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            let usage = parsedErrObj.map { extractTokenUsage(provider: provider, response: $0) } ?? .zero
+            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(statusCode)"
+            let errDetail = customHTTPError?(statusCode, data) ?? "\(providerName) HTTP \(statusCode): \(String(msg.prefix(240)))"
+            DatabaseManager.shared.recordAIRun(
+                provider: provider,
+                authMode: authMode,
+                feature: feature,
+                model: requestedModel,
+                succeeded: false,
+                httpStatus: statusCode,
+                latencyMs: ms,
+                usage: usage,
+                requestId: headerReqId,
+                note: String(errDetail.prefix(180))
+            )
+            throw AIProviderError.apiError(errDetail)
+        }
+
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            DatabaseManager.shared.recordAIRun(
+                provider: provider,
+                authMode: authMode,
+                feature: feature,
+                model: requestedModel,
+                succeeded: false,
+                httpStatus: statusCode,
+                latencyMs: ms,
+                usage: .zero,
+                requestId: headerReqId,
+                note: "Non-JSON response payload"
+            )
             throw AIProviderError.invalidResponse("Unexpected response format from \(providerName).")
         }
+
+        let usage = extractTokenUsage(provider: provider, response: obj)
+        let resolvedModel = (obj["model"] as? String)
+            ?? (obj["modelVersion"] as? String)
+            ?? (obj["model_version"] as? String)
+            ?? requestedModel
+        let bodyReqId = (obj["id"] as? String)
+            ?? (obj["interaction_id"] as? String)
+            ?? (obj["responseId"] as? String)
+            ?? ""
+        let resolvedReqId = !bodyReqId.isEmpty ? bodyReqId : headerReqId
+
+        DatabaseManager.shared.recordAIRun(
+            provider: provider,
+            authMode: authMode,
+            feature: feature,
+            model: resolvedModel,
+            succeeded: true,
+            httpStatus: statusCode,
+            latencyMs: ms,
+            usage: usage,
+            requestId: resolvedReqId,
+            note: note
+        )
         return obj
+    }
+
+    private static func extractHeaderRequestId(from http: HTTPURLResponse?) -> String {
+        guard let http else { return "" }
+        for key in ["x-request-id", "x-goog-request-id", "request-id", "openai-request-id"] {
+            if let val = http.value(forHTTPHeaderField: key)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !val.isEmpty {
+                return val
+            }
+        }
+        return ""
+    }
+
+    // MARK: - Token Usage Extraction (Gemini, OpenAI, Anthropic)
+
+    private func extractTokenUsage(provider: AIProvider, response resp: [String: Any]) -> AIRunTokenUsage {
+        switch provider {
+        case .gemini:
+            if let topUsage = (resp["usage"] as? [String: Any])
+                ?? (resp["usage_metadata"] as? [String: Any])
+                ?? (resp["usageMetadata"] as? [String: Any]) {
+                return parseGeminiUsageDict(topUsage)
+            }
+            if let steps = resp["steps"] as? [[String: Any]] {
+                var sumIn = 0
+                var sumOut = 0
+                var sumThink = 0
+                var sumCached = 0
+                var sumTool = 0
+                var sumTotal = 0
+                var anyReported = false
+                for step in steps {
+                    if let su = (step["usage"] as? [String: Any])
+                        ?? (step["usage_metadata"] as? [String: Any])
+                        ?? (step["usageMetadata"] as? [String: Any]) {
+                        let parsed = parseGeminiUsageDict(su)
+                        if parsed.usageReported {
+                            anyReported = true
+                            sumIn += parsed.inputTokens
+                            sumOut += parsed.outputTokens
+                            sumThink += parsed.thinkingTokens
+                            sumCached += parsed.cachedTokens
+                            sumTool += parsed.toolTokens
+                            sumTotal += parsed.totalTokens
+                        }
+                    }
+                }
+                if anyReported {
+                    return AIRunTokenUsage(
+                        inputTokens: sumIn,
+                        outputTokens: sumOut,
+                        thinkingTokens: sumThink,
+                        cachedTokens: sumCached,
+                        toolTokens: sumTool,
+                        totalTokens: sumTotal,
+                        usageReported: true
+                    )
+                }
+            }
+            return .zero
+
+        case .openai:
+            guard let u = resp["usage"] as? [String: Any] else { return .zero }
+            let input = intFrom(u, ["input_tokens", "prompt_tokens"]) ?? 0
+            let output = intFrom(u, ["output_tokens", "completion_tokens"]) ?? 0
+            let inDetails = (u["input_tokens_details"] as? [String: Any]) ?? (u["prompt_tokens_details"] as? [String: Any])
+            let outDetails = (u["output_tokens_details"] as? [String: Any]) ?? (u["completion_tokens_details"] as? [String: Any])
+            let cached = intFrom(inDetails, ["cached_tokens"]) ?? intFrom(u, ["cached_tokens"]) ?? 0
+            let thinking = intFrom(outDetails, ["reasoning_tokens", "thinking_tokens"]) ?? 0
+            let explicitTotal = intFrom(u, ["total_tokens"])
+            let hasAny = explicitTotal != nil
+                || u["input_tokens"] != nil
+                || u["prompt_tokens"] != nil
+                || u["output_tokens"] != nil
+                || u["completion_tokens"] != nil
+            guard hasAny else { return .zero }
+            let total = explicitTotal ?? (input + output)
+            return AIRunTokenUsage(
+                inputTokens: input,
+                outputTokens: output,
+                thinkingTokens: thinking,
+                cachedTokens: cached,
+                toolTokens: 0,
+                totalTokens: total,
+                usageReported: true
+            )
+
+        case .anthropic:
+            guard let u = resp["usage"] as? [String: Any] else { return .zero }
+            let input = intFrom(u, ["input_tokens"]) ?? 0
+            let output = intFrom(u, ["output_tokens"]) ?? 0
+            let cacheCreate = intFrom(u, ["cache_creation_input_tokens"]) ?? 0
+            let cacheRead = intFrom(u, ["cache_read_input_tokens"]) ?? 0
+            let cached = cacheCreate + cacheRead
+            let explicitTotal = intFrom(u, ["total_tokens"])
+            let hasAny = explicitTotal != nil || u["input_tokens"] != nil || u["output_tokens"] != nil
+            guard hasAny else { return .zero }
+            let total = explicitTotal ?? (input + cached + output)
+            return AIRunTokenUsage(
+                inputTokens: input,
+                outputTokens: output,
+                thinkingTokens: 0,
+                cachedTokens: cached,
+                toolTokens: 0,
+                totalTokens: total,
+                usageReported: true
+            )
+        }
+    }
+
+    private func parseGeminiUsageDict(_ u: [String: Any]) -> AIRunTokenUsage {
+        let inDetails = (u["input_tokens_details"] as? [String: Any]) ?? (u["prompt_tokens_details"] as? [String: Any])
+        let outDetails = (u["output_tokens_details"] as? [String: Any])
+            ?? (u["candidates_tokens_details"] as? [String: Any])
+            ?? (u["completion_tokens_details"] as? [String: Any])
+
+        let inputOpt = intFrom(u, ["input_tokens", "prompt_token_count", "promptTokenCount", "inputTokenCount", "total_input_tokens"])
+        let outputOpt = intFrom(u, ["output_tokens", "candidates_token_count", "candidatesTokenCount", "outputTokenCount", "total_output_tokens"])
+        let thinking = intFrom(u, ["thinking_tokens", "thoughts_token_count", "thoughtsTokenCount", "reasoning_tokens", "thought_tokens"])
+            ?? intFrom(outDetails, ["thinking_tokens", "reasoning_tokens", "thoughts_token_count", "thoughtsTokenCount"])
+            ?? 0
+        let cached = intFrom(u, ["cached_tokens", "cached_content_token_count", "cachedContentTokenCount", "cache_read_input_tokens"])
+            ?? intFrom(inDetails, ["cached_tokens", "cachedContentTokenCount"])
+            ?? 0
+        let tool = intFrom(u, ["tool_tokens", "tool_use_prompt_token_count", "toolUsePromptTokenCount", "search_tokens"]) ?? 0
+        let explicitTotal = intFrom(u, ["total_tokens", "total_token_count", "totalTokenCount"])
+
+        let hasAny = inputOpt != nil || outputOpt != nil || explicitTotal != nil || thinking > 0 || tool > 0
+        guard hasAny else { return .zero }
+
+        let input = inputOpt ?? 0
+        let output = outputOpt ?? 0
+        let usesSeparateThoughts = u["candidates_token_count"] != nil || u["candidatesTokenCount"] != nil
+        let computedTotal = usesSeparateThoughts
+            ? (input + output + thinking + tool)
+            : (input + max(output, thinking) + tool)
+        let total = explicitTotal ?? computedTotal
+
+        return AIRunTokenUsage(
+            inputTokens: input,
+            outputTokens: output,
+            thinkingTokens: thinking,
+            cachedTokens: cached,
+            toolTokens: tool,
+            totalTokens: total,
+            usageReported: true
+        )
+    }
+
+    private func intFrom(_ dict: [String: Any]?, _ keys: [String]) -> Int? {
+        guard let dict else { return nil }
+        for k in keys {
+            guard let raw = dict[k] else { continue }
+            if let num = raw as? NSNumber {
+                return num.intValue
+            }
+            if let i = raw as? Int {
+                return i
+            }
+            if let s = raw as? String,
+               let parsed = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                return parsed
+            }
+        }
+        return nil
     }
 
     private func extractGeminiText(_ resp: [String: Any]) -> String {
@@ -925,8 +1306,9 @@ final class AIProviderService: @unchecked Sendable {
     }
 
     private func generateGeminiFallbackThumbnail(apiKey: String, title: String) async -> Data? {
+        let modelId = "gemini-nano-banana-2.1"
         let payload: [String: Any] = [
-            "model": "gemini-nano-banana-2.1",
+            "model": modelId,
             "input": "Overhead editorial food photography of \(title), plated cleanly on matte stoneware in soft natural daylight, minimalist styling, no text, no watermarks.",
             "response_format": [
                 "type": "image",
@@ -935,7 +1317,14 @@ final class AIProviderService: @unchecked Sendable {
                 "image_size": "1K",
             ],
         ]
-        guard let resp = try? await postGemini(apiKey: apiKey, payload: payload) else {
+        guard let resp = try? await postGemini(
+            apiKey: apiKey,
+            payload: payload,
+            authMode: .apiKey,
+            feature: .recipeImage,
+            requestedModel: modelId,
+            note: "Fallback thumbnail · \(String(title.prefix(40)))"
+        ) else {
             return nil
         }
         return extractGeminiImageData(resp)

@@ -120,6 +120,7 @@ final class LedgerStore: ObservableObject {
     // AI Providers & Verification
     @Published var activeAIProvider: AIProvider = .gemini
     @Published var providerStates: [AIProvider: AIProviderConfigState] = [:]
+    @Published var aiRunLogs: [AIRunLogEntry] = []
     @Published var isTestingAI: Bool = false
     @Published var isSigningInOpenAI: Bool = false
     @Published var lastPingResult: AIPingResult? = nil
@@ -715,6 +716,7 @@ final class LedgerStore: ObservableObject {
         LedgerHaptics.medium()
         isGeneratingRoutine = true
         routineAIError = nil
+        defer { aiRunLogs = db.listAIRunLogs() }
 
         do {
             let plan = try await ai.buildRoutine(
@@ -1124,6 +1126,7 @@ final class LedgerStore: ObservableObject {
         LedgerHaptics.medium()
         isEstimatingMacros = true
         macroAIError = nil
+        defer { aiRunLogs = db.listAIRunLogs() }
         do {
             let est = try await ai.estimateMealMacros(description: clean, imageData: imageData)
             isEstimatingMacros = false
@@ -1323,6 +1326,7 @@ final class LedgerStore: ObservableObject {
         }
         LedgerHaptics.medium()
         generatingImageRecipeId = recipe.id
+        defer { aiRunLogs = db.listAIRunLogs() }
         do {
             let imgData = try await ai.generateRecipeImage(title: recipe.title, ingredients: recipe.ingredients)
             if db.saveRecipeImage(recipeId: recipe.id, rawImageData: imgData, source: "ai_generated") {
@@ -1384,6 +1388,7 @@ final class LedgerStore: ObservableObject {
 
         LedgerHaptics.medium()
         isImportingRecipeAI = true
+        defer { aiRunLogs = db.listAIRunLogs() }
         do {
             let parsed = try await ai.parseImportedRecipe(rawContent: trimmed)
             db.importSingleRecipe(parsed)
@@ -1412,6 +1417,7 @@ final class LedgerStore: ObservableObject {
         LedgerHaptics.medium()
         isDiscovering = true
         discoverError = nil
+        defer { aiRunLogs = db.listAIRunLogs() }
 
         do {
             let found = try await ai.discoverRecipes(
@@ -1439,20 +1445,40 @@ final class LedgerStore: ObservableObject {
     // MARK: - AI Provider & Vault Actions
 
     func reloadAIState() {
-        let raw = db.getSetting("active_ai_provider", default: AIProvider.gemini.rawValue)
-        activeAIProvider = AIProvider(rawValue: raw) ?? .gemini
+        let sqlRaw = db.getSetting("active_ai_provider", default: "")
+        let resolved = keychain.resolveActiveProvider(sqlValue: sqlRaw)
+        activeAIProvider = resolved
+        if sqlRaw != resolved.rawValue {
+            db.setSetting("active_ai_provider", value: resolved.rawValue)
+        }
+        keychain.setPreferredProvider(resolved)
+
         var map: [AIProvider: AIProviderConfigState] = [:]
         for p in AIProvider.allCases {
             map[p] = keychain.configState(for: p)
         }
         providerStates = map
+        aiRunLogs = db.listAIRunLogs()
         storage = db.getStorageMetrics()
+    }
+
+    func reloadAIRunHistory() {
+        aiRunLogs = db.listAIRunLogs()
+    }
+
+    func clearAIRunHistory() {
+        LedgerHaptics.heavy()
+        db.clearAIRunLogs()
+        aiRunLogs = []
+        storage = db.getStorageMetrics()
+        showToast("Cleared API run history")
     }
 
     func selectAIProvider(_ provider: AIProvider) {
         LedgerHaptics.light()
         activeAIProvider = provider
         db.setSetting("active_ai_provider", value: provider.rawValue)
+        keychain.setPreferredProvider(provider)
         lastPingResult = nil
         discoverError = nil
         routineAIError = nil
@@ -1482,8 +1508,10 @@ final class LedgerStore: ObservableObject {
 
         if result.success {
             if !cleanDraft.isEmpty && mode == .apiKey {
-                keychain.set(cleanDraft, forKey: KeychainStore.apiKeyIdentifier(for: provider))
+                _ = keychain.set(cleanDraft, forKey: KeychainStore.apiKeyIdentifier(for: provider))
             }
+            db.setSetting("active_ai_provider", value: provider.rawValue)
+            keychain.setPreferredProvider(provider)
             keychain.saveVerifiedPing(result)
             reloadAIState()
             LedgerHaptics.heavy()
@@ -1503,7 +1531,14 @@ final class LedgerStore: ObservableObject {
             return
         }
         keychain.setAuthMode(.apiKey, for: provider)
-        keychain.set(clean, forKey: KeychainStore.apiKeyIdentifier(for: provider))
+        let saved = keychain.set(clean, forKey: KeychainStore.apiKeyIdentifier(for: provider))
+        guard saved else {
+            let code = keychain.lastErrorStatus ?? -1
+            showToast("Keychain error (\(code)) — could not save key")
+            return
+        }
+        db.setSetting("active_ai_provider", value: provider.rawValue)
+        keychain.setPreferredProvider(provider)
         keychain.clearVerification(for: provider, mode: .apiKey)
         lastPingResult = nil
         discoverError = nil
@@ -1511,7 +1546,7 @@ final class LedgerStore: ObservableObject {
         macroAIError = nil
         reloadAIState()
         LedgerHaptics.heavy()
-        showToast("\(provider.displayName) key saved in iCloud Keychain")
+        showToast("\(provider.displayName) key saved on this device")
     }
 
     func signInWithOpenAI() async {

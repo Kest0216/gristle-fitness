@@ -1153,6 +1153,82 @@ struct AIProviderConfigState: Equatable {
     let lastVerifiedAt: String?
 }
 
+enum AIRunFeature: String, CaseIterable, Identifiable, Codable {
+    case ping = "test_ping"
+    case recipeDiscover = "recipe_discover"
+    case routineBuild = "routine_build"
+    case macroEstimate = "macro_estimate"
+    case recipeImport = "recipe_import"
+    case recipeImage = "recipe_image"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .ping: return "Connection Test"
+        case .recipeDiscover: return "Recipe Search"
+        case .routineBuild: return "Routine Builder"
+        case .macroEstimate: return "Meal Macro Estimate"
+        case .recipeImport: return "Recipe Import"
+        case .recipeImage: return "Dish Image"
+        }
+    }
+}
+
+enum AIRunTimeWindow: String, CaseIterable, Identifiable {
+    case today = "Today"
+    case sevenDays = "7D"
+    case thirtyDays = "30D"
+    case allTime = "All"
+
+    var id: String { rawValue }
+}
+
+struct AIRunTokenUsage: Equatable, Sendable {
+    let inputTokens: Int
+    let outputTokens: Int
+    let thinkingTokens: Int
+    let cachedTokens: Int
+    let toolTokens: Int
+    let totalTokens: Int
+    let usageReported: Bool
+
+    static let zero = AIRunTokenUsage(
+        inputTokens: 0,
+        outputTokens: 0,
+        thinkingTokens: 0,
+        cachedTokens: 0,
+        toolTokens: 0,
+        totalTokens: 0,
+        usageReported: false
+    )
+}
+
+struct AIRunLogEntry: Identifiable, Codable, Equatable {
+    let id: Int64
+    let createdAt: String
+    let provider: AIProvider
+    let authMode: AIAuthMode
+    let feature: String
+    let model: String
+    let succeeded: Bool
+    let httpStatus: Int
+    let latencyMs: Int
+    let inputTokens: Int
+    let outputTokens: Int
+    let thinkingTokens: Int
+    let cachedTokens: Int
+    let toolTokens: Int
+    let totalTokens: Int
+    let usageReported: Bool
+    let requestId: String
+    let note: String
+
+    var featureLabel: String {
+        AIRunFeature(rawValue: feature)?.label ?? feature
+    }
+}
+
 // MARK: - Export, Sharing & Snapshot Models
 
 enum ExportDomain: String, CaseIterable, Identifiable {
