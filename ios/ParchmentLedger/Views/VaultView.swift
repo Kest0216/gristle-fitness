@@ -518,6 +518,57 @@ struct VaultView: View {
                     }
                 }
 
+                Divider().opacity(0.25)
+
+                let currentEffort = store.effortLevel(for: provider)
+                let effortSliderBinding = Binding<Double>(
+                    get: { Double(store.effortLevel(for: provider).stepIndex) },
+                    set: { newValue in
+                        let resolved = AIEffortLevel(stepIndex: Int(newValue.rounded()))
+                        if resolved != store.effortLevel(for: provider) {
+                            store.setEffortLevel(resolved, for: provider)
+                        }
+                    }
+                )
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("THINKING / EFFORT")
+                            .font(LedgerFont.sansSm())
+                            .tracking(1.0)
+                            .foregroundStyle(LedgerColor.inkSecondary)
+                        Spacer()
+                        Text("\(provider.displayName.uppercased()) · \(currentEffort.label.uppercased())")
+                            .font(LedgerFont.sansSm(semibold: true))
+                            .foregroundStyle(LedgerColor.inkPrimary)
+                    }
+
+                    Slider(value: effortSliderBinding, in: 0...2, step: 1)
+                        .tint(LedgerColor.inkPrimary)
+
+                    HStack {
+                        ForEach(AIEffortLevel.allCases) { level in
+                            Button {
+                                if level != currentEffort {
+                                    store.setEffortLevel(level, for: provider)
+                                }
+                            } label: {
+                                Text(level.label)
+                                    .font(LedgerFont.sansSm(semibold: currentEffort == level))
+                                    .foregroundStyle(currentEffort == level ? LedgerColor.inkPrimary : LedgerColor.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
+                            if level != .high {
+                                Spacer()
+                            }
+                        }
+                    }
+
+                    Text("\(currentEffort.shortHint) · Saved for \(provider.displayName) only.")
+                        .font(LedgerFont.serifMd(italic: true))
+                        .foregroundStyle(LedgerColor.inkSecondary)
+                }
+
                 Button {
                     LedgerHaptics.light()
                     store.reloadAIRunHistory()

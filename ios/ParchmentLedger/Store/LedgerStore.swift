@@ -120,6 +120,7 @@ final class LedgerStore: ObservableObject {
     // AI Providers & Verification
     @Published var activeAIProvider: AIProvider = .gemini
     @Published var providerStates: [AIProvider: AIProviderConfigState] = [:]
+    @Published var providerEffortLevels: [AIProvider: AIEffortLevel] = [:]
     @Published var aiRunLogs: [AIRunLogEntry] = []
     @Published var isTestingAI: Bool = false
     @Published var isSigningInOpenAI: Bool = false
@@ -1454,12 +1455,26 @@ final class LedgerStore: ObservableObject {
         keychain.setPreferredProvider(resolved)
 
         var map: [AIProvider: AIProviderConfigState] = [:]
+        var efforts: [AIProvider: AIEffortLevel] = [:]
         for p in AIProvider.allCases {
             map[p] = keychain.configState(for: p)
+            let rawEffort = db.getSetting(p.effortSettingKey, default: AIEffortLevel.low.rawValue)
+            efforts[p] = AIEffortLevel(rawValue: rawEffort) ?? .low
         }
         providerStates = map
+        providerEffortLevels = efforts
         aiRunLogs = db.listAIRunLogs()
         storage = db.getStorageMetrics()
+    }
+
+    func effortLevel(for provider: AIProvider) -> AIEffortLevel {
+        providerEffortLevels[provider] ?? .low
+    }
+
+    func setEffortLevel(_ level: AIEffortLevel, for provider: AIProvider) {
+        LedgerHaptics.light()
+        providerEffortLevels[provider] = level
+        db.setSetting(provider.effortSettingKey, value: level.rawValue)
     }
 
     func reloadAIRunHistory() {

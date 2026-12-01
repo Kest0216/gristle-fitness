@@ -111,6 +111,11 @@ final class AIProviderService: @unchecked Sendable {
         return KeychainStore.shared.resolveActiveProvider(sqlValue: raw)
     }
 
+    func effortLevel(for provider: AIProvider) -> AIEffortLevel {
+        let raw = DatabaseManager.shared.getSetting(provider.effortSettingKey, default: AIEffortLevel.low.rawValue)
+        return AIEffortLevel(rawValue: raw) ?? .low
+    }
+
     func resolveToken(for provider: AIProvider, overrideKey: String? = nil) async throws -> (mode: AIAuthMode, token: String) {
         if let override = overrideKey?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
             return (.apiKey, override)
@@ -765,6 +770,8 @@ final class AIProviderService: @unchecked Sendable {
         enableWebSearch: Bool,
         imageJPEGData: Data? = nil
     ) async throws -> String {
+        let effort = effortLevel(for: provider)
+
         switch provider {
         case .gemini:
             let modelId = "gemini-4-hydrogen"
@@ -779,7 +786,7 @@ final class AIProviderService: @unchecked Sendable {
                 "model": modelId,
                 "system_instruction": systemInstruction,
                 "input": geminiInput,
-                "generation_config": ["thinking_level": "low"],
+                "generation_config": ["thinking_level": effort.rawValue],
                 "response_format": [
                     "type": "text",
                     "mime_type": "application/json",
@@ -819,6 +826,9 @@ final class AIProviderService: @unchecked Sendable {
                 "model": modelId,
                 "instructions": systemInstruction,
                 "input": openAIInput,
+                "reasoning": [
+                    "effort": effort.rawValue,
+                ],
                 "text": [
                     "format": [
                         "type": "json_schema",
@@ -869,6 +879,7 @@ final class AIProviderService: @unchecked Sendable {
                     ["role": "user", "content": anthropicContent],
                 ],
                 "output_config": [
+                    "effort": effort.rawValue,
                     "format": [
                         "type": "json_schema",
                         "schema": schema,
