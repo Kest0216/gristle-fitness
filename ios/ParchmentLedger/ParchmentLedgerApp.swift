@@ -7,6 +7,7 @@ import SwiftUI
 
 @main
 struct ParchmentLedgerApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var store = LedgerStore()
 
     init() {
@@ -18,6 +19,11 @@ struct ParchmentLedgerApp: App {
             RootLedgerView()
                 .environmentObject(store)
                 .preferredColorScheme(.light)
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .inactive || newPhase == .background {
+                DatabaseManager.shared.checkpointWAL()
+            }
         }
     }
 }

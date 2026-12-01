@@ -8,12 +8,14 @@
 import Foundation
 import SQLite3
 import UIKit
+import os
 
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 final class DatabaseManager: @unchecked Sendable {
     static let shared = DatabaseManager()
 
+    private let logger = Logger(subsystem: "com.veldallc.gristle", category: "DatabaseManager")
     private let queue = DispatchQueue(label: "com.veldallc.gristle.db")
     private var db: OpaquePointer?
 
@@ -30,17 +32,33 @@ final class DatabaseManager: @unchecked Sendable {
     }()
 
     private init() {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let fm = FileManager.default
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let newRoot = appSupport.appendingPathComponent("Gristle", isDirectory: true)
-        let veldaRoot = appSupport.appendingPathComponent("VeldaFitness", isDirectory: true)
-        let legacyRoot = appSupport.appendingPathComponent("ParchmentLedger", isDirectory: true)
-        if !FileManager.default.fileExists(atPath: newRoot.path) {
-            if FileManager.default.fileExists(atPath: veldaRoot.path) {
-                try? FileManager.default.moveItem(at: veldaRoot, to: newRoot)
-            } else if FileManager.default.fileExists(atPath: legacyRoot.path) {
-                try? FileManager.default.moveItem(at: legacyRoot, to: newRoot)
+        let newDBPath = newRoot.appendingPathComponent("ledger.db").path
+
+        if !fm.fileExists(atPath: newDBPath) {
+            let veldaRoot = appSupport.appendingPathComponent("VeldaFitness", isDirectory: true)
+            let legacyRoot = appSupport.appendingPathComponent("ParchmentLedger", isDirectory: true)
+            for candidate in [veldaRoot, legacyRoot] {
+                let candidateDB = candidate.appendingPathComponent("ledger.db")
+                guard fm.fileExists(atPath: candidateDB.path) else { continue }
+                if !fm.fileExists(atPath: newRoot.path) {
+                    try? fm.moveItem(at: candidate, to: newRoot)
+                } else if let items = try? fm.contentsOfDirectory(at: candidate, includingPropertiesForKeys: nil) {
+                    for item in items {
+                        let dest = newRoot.appendingPathComponent(item.lastPathComponent)
+                        if !fm.fileExists(atPath: dest.path) {
+                            try? fm.moveItem(at: item, to: dest)
+                        }
+                    }
+                }
+                if fm.fileExists(atPath: newDBPath) {
+                    break
+                }
             }
         }
+
         self.rootDir = newRoot
         self.savedMediaDir = rootDir.appendingPathComponent("media/saved", isDirectory: true)
         self.cacheMediaDir = rootDir.appendingPathComponent("media/cache", isDirectory: true)
@@ -48,6 +66,21 @@ final class DatabaseManager: @unchecked Sendable {
 
         queue.sync {
             openAndInitialize()
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.checkpointWAL()
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willTerminateNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.checkpointWALSync()
         }
     }
 
@@ -57,15 +90,72 @@ final class DatabaseManager: @unchecked Sendable {
         }
     }
 
-    private func openAndInitialize() {
-        try? FileManager.default.createDirectory(at: rootDir, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: savedMediaDir, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: cacheMediaDir, withIntermediateDirectories: true)
+    /// Flushes committed WAL frames into `ledger.db` and truncates `ledger.db-wal` to 0 bytes so
+    /// recent logs survive background process termination and TestFlight binary updates cleanly.
+    func checkpointWAL() {
+        queue.async { [weak self] in
+            self?.checkpointWALInternal()
+        }
+    }
 
-        if sqlite3_open(dbURL.path, &db) != SQLITE_OK {
+    func checkpointWALSync() {
+        queue.sync {
+            checkpointWALInternal()
+        }
+    }
+
+    private func checkpointWALInternal() {
+        guard db != nil else { return }
+        exec("PRAGMA wal_checkpoint(TRUNCATE);")
+    }
+
+    private func applyDirectoryAttributes() {
+        let fm = FileManager.default
+        let protection: [FileAttributeKey: Any] = [
+            .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication
+        ]
+        for dir in [rootDir, savedMediaDir, cacheMediaDir] {
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: protection)
+            try? fm.setAttributes(protection, ofItemAtPath: dir.path)
+        }
+
+        // Keep user ledger + saved photos backed up; exclude regenerable web recipe image cache
+        var cacheURL = cacheMediaDir
+        var cacheValues = URLResourceValues()
+        cacheValues.isExcludedFromBackup = true
+        try? cacheURL.setResourceValues(cacheValues)
+
+        for persistentURL in [rootDir, savedMediaDir] {
+            var url = persistentURL
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = false
+            try? url.setResourceValues(values)
+        }
+    }
+
+    private func openAndInitialize() {
+        applyDirectoryAttributes()
+
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        let rc = sqlite3_open_v2(dbURL.path, &db, flags, nil)
+        guard rc == SQLITE_OK, let openedDB = db else {
+            let errMsg = db.flatMap { sqlite3_errmsg($0) }.map { String(cString: $0) } ?? "SQLite error \(rc)"
+            logger.error("Failed to open Gristle SQLite ledger at \(self.dbURL.path, privacy: .public): \(errMsg, privacy: .public)")
+            if let handle = db {
+                sqlite3_close(handle)
+                db = nil
+            }
             return
         }
+
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: dbURL.path
+        )
+
+        sqlite3_busy_timeout(openedDB, 5_000)
         exec("PRAGMA journal_mode=WAL;")
+        exec("PRAGMA synchronous=NORMAL;")
         exec("PRAGMA foreign_keys=ON;")
         createTables()
         migrateSchemaIfNeeded()
@@ -279,6 +369,30 @@ final class DatabaseManager: @unchecked Sendable {
             notes TEXT NOT NULL DEFAULT '',
             updated_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS ai_run_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            auth_mode TEXT NOT NULL DEFAULT 'apiKey',
+            feature TEXT NOT NULL,
+            model TEXT NOT NULL,
+            succeeded INTEGER NOT NULL DEFAULT 1,
+            http_status INTEGER NOT NULL DEFAULT 200,
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            input_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0,
+            thinking_tokens INTEGER NOT NULL DEFAULT 0,
+            cached_tokens INTEGER NOT NULL DEFAULT 0,
+            tool_tokens INTEGER NOT NULL DEFAULT 0,
+            total_tokens INTEGER NOT NULL DEFAULT 0,
+            usage_reported INTEGER NOT NULL DEFAULT 0,
+            request_id TEXT NOT NULL DEFAULT '',
+            note TEXT NOT NULL DEFAULT ''
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_ai_run_logs_created
+            ON ai_run_logs(created_at DESC, id DESC);
         """)
     }
 
@@ -507,7 +621,7 @@ final class DatabaseManager: @unchecked Sendable {
         exec("BEGIN IMMEDIATE;")
         for stamp in seedTimestamps {
             var wsDel: OpaquePointer?
-            if sqlite3_prepare_v2(db, "DELETE FROM workout_sets WHERE updated_at = ?", -1, &wsDel, nil) == SQLITE_OK {
+            if sqlite3_prepare_v2(db, "DELETE FROM workout_sets WHERE created_at = ?", -1, &wsDel, nil) == SQLITE_OK {
                 sqlite3_bind_text(wsDel, 1, stamp, -1, SQLITE_TRANSIENT)
                 sqlite3_step(wsDel)
             }
@@ -2839,9 +2953,10 @@ final class DatabaseManager: @unchecked Sendable {
             }
         }
 
-        if aggressive || deletedRecipes > 0 {
+        if deletedRecipes > 0 {
             exec("VACUUM;")
         }
+        exec("PRAGMA wal_checkpoint(TRUNCATE);")
 
         let afterBytes = sqliteBytes() + dirBytes(cacheMediaDir).bytes
         return SweepResult(
@@ -4744,6 +4859,133 @@ final class DatabaseManager: @unchecked Sendable {
         }
     }
 
+    // MARK: - AI Run & Token Audit History
+
+    func recordAIRun(
+        provider: AIProvider,
+        authMode: AIAuthMode,
+        feature: AIRunFeature,
+        model: String,
+        succeeded: Bool,
+        httpStatus: Int,
+        latencyMs: Int,
+        usage: AIRunTokenUsage,
+        requestId: String = "",
+        note: String = ""
+    ) {
+        queue.sync {
+            guard let db = db else { return }
+            let stamp = Self.nowISO()
+            let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? provider.displayName : model.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanReqId = String(requestId.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+            let cleanNote = String(note.trimmingCharacters(in: .whitespacesAndNewlines).prefix(220))
+
+            var stmt: OpaquePointer?
+            let sql = """
+            INSERT INTO ai_run_logs (
+                created_at, provider, auth_mode, feature, model,
+                succeeded, http_status, latency_ms,
+                input_tokens, output_tokens, thinking_tokens, cached_tokens, tool_tokens, total_tokens,
+                usage_reported, request_id, note
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_text(stmt, 1, stamp, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 2, provider.rawValue, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 3, authMode.rawValue, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 4, feature.rawValue, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 5, cleanModel, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_int(stmt, 6, succeeded ? 1 : 0)
+                sqlite3_bind_int(stmt, 7, Int32(max(0, httpStatus)))
+                sqlite3_bind_int(stmt, 8, Int32(max(0, latencyMs)))
+                sqlite3_bind_int(stmt, 9, Int32(max(0, usage.inputTokens)))
+                sqlite3_bind_int(stmt, 10, Int32(max(0, usage.outputTokens)))
+                sqlite3_bind_int(stmt, 11, Int32(max(0, usage.thinkingTokens)))
+                sqlite3_bind_int(stmt, 12, Int32(max(0, usage.cachedTokens)))
+                sqlite3_bind_int(stmt, 13, Int32(max(0, usage.toolTokens)))
+                sqlite3_bind_int(stmt, 14, Int32(max(0, usage.totalTokens)))
+                sqlite3_bind_int(stmt, 15, usage.usageReported ? 1 : 0)
+                sqlite3_bind_text(stmt, 16, cleanReqId, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 17, cleanNote, -1, SQLITE_TRANSIENT)
+                sqlite3_step(stmt)
+            }
+            sqlite3_finalize(stmt)
+        }
+    }
+
+    func listAIRunLogs(limit: Int = 500) -> [AIRunLogEntry] {
+        queue.sync {
+            guard let db = db else { return [] }
+            var out: [AIRunLogEntry] = []
+            var stmt: OpaquePointer?
+            let sql = """
+            SELECT id, created_at, provider, auth_mode, feature, model,
+                   succeeded, http_status, latency_ms,
+                   input_tokens, output_tokens, thinking_tokens, cached_tokens, tool_tokens, total_tokens,
+                   usage_reported, request_id, note
+            FROM ai_run_logs
+            ORDER BY id DESC
+            LIMIT ?
+            """
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_int(stmt, 1, Int32(max(1, limit)))
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    let id = sqlite3_column_int64(stmt, 0)
+                    let createdAt = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
+                    let provRaw = sqlite3_column_text(stmt, 2).map { String(cString: $0) } ?? "gemini"
+                    let modeRaw = sqlite3_column_text(stmt, 3).map { String(cString: $0) } ?? "apiKey"
+                    let feature = sqlite3_column_text(stmt, 4).map { String(cString: $0) } ?? ""
+                    let model = sqlite3_column_text(stmt, 5).map { String(cString: $0) } ?? ""
+                    let succeeded = sqlite3_column_int(stmt, 6) != 0
+                    let httpStatus = Int(sqlite3_column_int(stmt, 7))
+                    let latencyMs = Int(sqlite3_column_int(stmt, 8))
+                    let inputTok = Int(sqlite3_column_int(stmt, 9))
+                    let outputTok = Int(sqlite3_column_int(stmt, 10))
+                    let thinkingTok = Int(sqlite3_column_int(stmt, 11))
+                    let cachedTok = Int(sqlite3_column_int(stmt, 12))
+                    let toolTok = Int(sqlite3_column_int(stmt, 13))
+                    let totalTok = Int(sqlite3_column_int(stmt, 14))
+                    let usageReported = sqlite3_column_int(stmt, 15) != 0
+                    let reqId = sqlite3_column_text(stmt, 16).map { String(cString: $0) } ?? ""
+                    let note = sqlite3_column_text(stmt, 17).map { String(cString: $0) } ?? ""
+
+                    out.append(
+                        AIRunLogEntry(
+                            id: id,
+                            createdAt: createdAt,
+                            provider: AIProvider(rawValue: provRaw) ?? .gemini,
+                            authMode: AIAuthMode(rawValue: modeRaw) ?? .apiKey,
+                            feature: feature,
+                            model: model,
+                            succeeded: succeeded,
+                            httpStatus: httpStatus,
+                            latencyMs: latencyMs,
+                            inputTokens: inputTok,
+                            outputTokens: outputTok,
+                            thinkingTokens: thinkingTok,
+                            cachedTokens: cachedTok,
+                            toolTokens: toolTok,
+                            totalTokens: totalTok,
+                            usageReported: usageReported,
+                            requestId: reqId,
+                            note: note
+                        )
+                    )
+                }
+            }
+            sqlite3_finalize(stmt)
+            return out
+        }
+    }
+
+    func clearAIRunLogs() {
+        queue.sync {
+            exec("DELETE FROM ai_run_logs;")
+            exec("PRAGMA wal_checkpoint(TRUNCATE);")
+        }
+    }
+
     func wipeAllUserData() {
         queue.sync {
             exec("BEGIN IMMEDIATE;")
@@ -4760,8 +5002,8 @@ final class DatabaseManager: @unchecked Sendable {
             exec("DELETE FROM exercises WHERE is_custom = 1;")
             exec("DELETE FROM day_routines;")
             exec("DELETE FROM routine_exercises;")
+            exec("DELETE FROM ai_run_logs;")
             exec("COMMIT;")
-            exec("VACUUM;")
 
             for dir in [savedMediaDir, cacheMediaDir] {
                 if let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
@@ -4771,6 +5013,8 @@ final class DatabaseManager: @unchecked Sendable {
                 }
             }
             syncMoveKitManifest()
+            exec("VACUUM;")
+            exec("PRAGMA wal_checkpoint(TRUNCATE);")
         }
     }
 }

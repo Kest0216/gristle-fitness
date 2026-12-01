@@ -23,6 +23,7 @@ struct VaultView: View {
     @State private var shareItem: IdentifiedShareURL? = nil
     @State private var showJSONImporter: Bool = false
     @State private var showMedicalSources: Bool = false
+    @State private var showAIRunHistory: Bool = false
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -93,6 +94,10 @@ struct VaultView: View {
         }
         .sheet(isPresented: $showMedicalSources) {
             MedicalSourcesSheet()
+        }
+        .sheet(isPresented: $showAIRunHistory) {
+            AIRunHistorySheet()
+                .environmentObject(store)
         }
         .fileImporter(
             isPresented: $showJSONImporter,
@@ -513,6 +518,19 @@ struct VaultView: View {
                     }
                 }
 
+                Button {
+                    LedgerHaptics.light()
+                    store.reloadAIRunHistory()
+                    showAIRunHistory = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(store.aiRunLogs.isEmpty ? "API & Token History" : "API & Token History (\(store.aiRunLogs.count))")
+                    }
+                }
+                .buttonStyle(WarmActionButtonStyle(isActive: false, fullWidth: true))
+
                 if provider == .anthropic {
                     Text("Note: Anthropic (Claude) supports text, recipes, and macro estimation, but does not generate images.")
                         .font(LedgerFont.serifMd(italic: true))
@@ -533,12 +551,12 @@ struct VaultView: View {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 12))
                             .foregroundStyle(LedgerColor.verifiedSage)
-                        Text("Verified (\(ms) ms) · Stored in your Apple Keychain")
+                        Text("Verified (\(ms) ms) · Stored encrypted on this device")
                             .font(LedgerFont.sansSm())
                             .foregroundStyle(LedgerColor.verifiedSage)
                     }
                 } else {
-                    Text("Keys stay encrypted in your Apple Keychain on device and sync privately with your Apple ID.")
+                    Text("Keys stay encrypted in Apple Keychain on this device—100% independent of iCloud.")
                         .font(LedgerFont.serifMd(italic: true))
                         .foregroundStyle(LedgerColor.inkSecondary)
                 }
