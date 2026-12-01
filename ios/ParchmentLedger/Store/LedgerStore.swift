@@ -1809,7 +1809,8 @@ final class LedgerStore: ObservableObject {
         }
     }
 
-    func dismissRoastBanner() {
+    func dismissRoastBanner(id: UUID? = nil) {
+        if let id, activeRoastBanner?.id != id { return }
         withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
             activeRoastBanner = nil
         }
