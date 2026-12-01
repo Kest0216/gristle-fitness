@@ -1116,6 +1116,50 @@ enum AIProvider: String, CaseIterable, Identifiable, Codable {
     var signInComingSoon: Bool {
         self == .gemini
     }
+
+    var effortSettingKey: String {
+        "ai_effort_level_\(rawValue)"
+    }
+}
+
+enum AIEffortLevel: String, CaseIterable, Identifiable, Codable {
+    case low
+    case medium
+    case high
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .low: return "Low"
+        case .medium: return "Medium"
+        case .high: return "High"
+        }
+    }
+
+    var shortHint: String {
+        switch self {
+        case .low: return "Fastest · lowest thinking token use"
+        case .medium: return "Balanced speed & reasoning depth"
+        case .high: return "Deepest reasoning · slower & more tokens"
+        }
+    }
+
+    var stepIndex: Int {
+        switch self {
+        case .low: return 0
+        case .medium: return 1
+        case .high: return 2
+        }
+    }
+
+    init(stepIndex: Int) {
+        switch stepIndex {
+        case 1: self = .medium
+        case 2: self = .high
+        default: self = .low
+        }
+    }
 }
 
 enum AIAuthMode: String, CaseIterable, Identifiable, Codable {
