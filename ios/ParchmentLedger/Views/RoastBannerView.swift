@@ -5,20 +5,6 @@
 
 import SwiftUI
 
-private struct RoastTextWidthKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
-private struct RoastTrackWidthKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
 struct RoastBannerView: View {
     let banner: ActiveRoastBanner
     let onDismiss: () -> Void
@@ -26,7 +12,7 @@ struct RoastBannerView: View {
     @State private var textWidth: CGFloat = 0
     @State private var trackWidth: CGFloat = 0
     @State private var offsetX: CGFloat = 0
-    @State private var animTask: Task<Void, Never>?
+    @State private var isReady: Bool = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -39,35 +25,40 @@ struct RoastBannerView: View {
                 .fill(LedgerColor.parchmentLight.opacity(0.22))
                 .frame(width: 1, height: 14)
 
-            ZStack(alignment: .leading) {
-                Color.clear
-                    .background(
-                        GeometryReader { geo in
-                            Color.clear
-                                .preference(key: RoastTrackWidthKey.self, value: geo.size.width)
+            // Keep the unwrapped scrolling Text inside `.overlay` (never a direct child of
+            // ZStack/HStack) so `.fixedSize(horizontal: true)` cannot leak its full text width
+            // up to the banner or root VStack/TabView.
+            Color.clear
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.width
+                } action: { newWidth in
+                    if abs(newWidth - trackWidth) > 0.5 {
+                        trackWidth = newWidth
+                    }
+                }
+                .overlay(alignment: .leading) {
+                    Text(banner.text)
+                        .font(LedgerFont.sansSm(semibold: true))
+                        .tracking(0.6)
+                        .foregroundStyle(LedgerColor.parchmentLight)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .onGeometryChange(for: CGFloat.self) { proxy in
+                            proxy.size.width
+                        } action: { newWidth in
+                            if abs(newWidth - textWidth) > 0.5 {
+                                textWidth = newWidth
+                            }
                         }
-                    )
-
-                Text(banner.text)
-                    .font(LedgerFont.sansSm(semibold: true))
-                    .tracking(0.6)
-                    .foregroundStyle(LedgerColor.parchmentLight)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .background(
-                        GeometryReader { geo in
-                            Color.clear
-                                .preference(key: RoastTextWidthKey.self, value: geo.size.width)
-                        }
-                    )
-                    .offset(x: offsetX)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .clipped()
+                        .offset(x: offsetX)
+                        .opacity(isReady ? 1 : 0)
+                        .allowsHitTesting(false)
+                }
+                .clipped()
 
             Button {
                 LedgerHaptics.light()
-                animTask?.cancel()
                 onDismiss()
             } label: {
                 Image(systemName: "xmark")
@@ -80,6 +71,7 @@ struct RoastBannerView: View {
             .padding(.trailing, 4)
             .accessibilityLabel("Dismiss banner")
         }
+        .frame(minWidth: 0, maxWidth: .infinity)
         .frame(height: 34)
         .background(LedgerColor.inkPrimary)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -91,29 +83,15 @@ struct RoastBannerView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             LedgerHaptics.light()
-            animTask?.cancel()
             onDismiss()
         }
-        .onPreferenceChange(RoastTextWidthKey.self) { val in
-            if abs(val - textWidth) > 0.5 {
-                textWidth = val
-            }
-        }
-        .onPreferenceChange(RoastTrackWidthKey.self) { val in
-            if abs(val - trackWidth) > 0.5 {
-                trackWidth = val
-            }
-        }
         .task(id: "\(banner.id.uuidString)_\(Int(textWidth))_\(Int(trackWidth))") {
-            startMarqueeIfReady()
-        }
-        .onDisappear {
-            animTask?.cancel()
+            await runMarquee()
         }
     }
 
-    private func startMarqueeIfReady() {
-        animTask?.cancel()
+    @MainActor
+    private func runMarquee() async {
         guard textWidth > 1, trackWidth > 1 else { return }
 
         let totalCycles = max(2, min(4, banner.cycles))
@@ -122,27 +100,26 @@ struct RoastBannerView: View {
         let travel = startX - endX
         let duration = max(3.5, Double(travel) / 56.0)
 
-        animTask = Task { @MainActor in
-            for _ in 0..<totalCycles {
-                guard !Task.isCancelled else { return }
-
-                var resetTx = Transaction()
-                resetTx.disablesAnimations = true
-                withTransaction(resetTx) {
-                    offsetX = startX
-                }
-
-                try? await Task.sleep(nanoseconds: 40_000_000)
-                guard !Task.isCancelled else { return }
-
-                withAnimation(.linear(duration: duration)) {
-                    offsetX = endX
-                }
-
-                try? await Task.sleep(nanoseconds: UInt64((duration + 0.12) * 1_000_000_000))
-            }
+        for _ in 0..<totalCycles {
             guard !Task.isCancelled else { return }
-            onDismiss()
+
+            var resetTx = Transaction()
+            resetTx.disablesAnimations = true
+            withTransaction(resetTx) {
+                offsetX = startX
+                isReady = true
+            }
+
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            guard !Task.isCancelled else { return }
+
+            withAnimation(.linear(duration: duration)) {
+                offsetX = endX
+            }
+
+            try? await Task.sleep(nanoseconds: UInt64((duration + 0.12) * 1_000_000_000))
         }
+        guard !Task.isCancelled else { return }
+        onDismiss()
     }
 }

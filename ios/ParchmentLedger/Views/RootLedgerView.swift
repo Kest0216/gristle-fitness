@@ -45,8 +45,9 @@ struct RootLedgerView: View {
 
                 if let roast = store.activeRoastBanner {
                     RoastBannerView(banner: roast) {
-                        store.dismissRoastBanner()
+                        store.dismissRoastBanner(id: roast.id)
                     }
+                    .id(roast.id)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 6)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -80,6 +81,7 @@ struct RootLedgerView: View {
 
                 folioStatusFooter
             }
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .animation(.spring(response: 0.32, dampingFraction: 0.86), value: store.activeRoastBanner)
         }
         .ledgerToastOverlay(
